@@ -1,0 +1,80 @@
+import type { FoodDefinition } from '../types/game';
+
+export const FOODS: FoodDefinition[] = [
+  {
+    id: 'instant_noodles',
+    name: 'Instant Noodles',
+    description: 'Quick hot cup of ramen. Cheap fuel for late-night rig maintenance.',
+    price: 8,
+    hungerRestore: 18,
+    healthRestore: 0,
+    spriteKey: 'food_noodles',
+  },
+  {
+    id: 'bottled_water',
+    name: 'Bottled Water',
+    description: 'Crisp hydration to keep you sharp in a warm server room.',
+    price: 5,
+    hungerRestore: 8,
+    healthRestore: 2,
+    spriteKey: 'food_water',
+  },
+  {
+    id: 'bread',
+    name: 'Fresh Bread',
+    description: 'Warm bakery loaf that takes the edge off hunger.',
+    price: 12,
+    hungerRestore: 24,
+    healthRestore: 1,
+    spriteKey: 'food_bread',
+  },
+  {
+    id: 'canned_food',
+    name: 'Canned Food',
+    description: 'Shelf-stable stew stocked in every smart operator’s pantry.',
+    price: 16,
+    hungerRestore: 30,
+    healthRestore: 2,
+    spriteKey: 'food_canned',
+  },
+  {
+    id: 'sandwich',
+    name: 'Club Sandwich',
+    description: 'Triple-decker deli sandwich with fresh greens and protein.',
+    price: 22,
+    hungerRestore: 40,
+    healthRestore: 4,
+    spriteKey: 'food_sandwich',
+  },
+  {
+    id: 'energy_drink',
+    name: 'Energy Drink',
+    description: 'Caffeinated boost to power through market volatility.',
+    price: 15,
+    hungerRestore: 16,
+    healthRestore: 5,
+    spriteKey: 'food_energy',
+  },
+  {
+    id: 'cheap_meal',
+    name: 'Takeout Box',
+    description: 'Hearty stir-fry takeout box that satisfies a full shift.',
+    price: 32,
+    hungerRestore: 55,
+    healthRestore: 6,
+    spriteKey: 'food_cheap_meal',
+  },
+  {
+    id: 'premium_meal',
+    name: "Chef's Steak Meal",
+    description: 'Top-shelf seared steak dinner that restores both hunger and health.',
+    price: 60,
+    hungerRestore: 85,
+    healthRestore: 15,
+    spriteKey: 'food_premium_meal',
+  },
+];
+
+export const FOOD_MAP: Record<string, FoodDefinition> = Object.fromEntries(
+  FOODS.map((food) => [food.id, food]),
+);

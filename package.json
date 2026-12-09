@@ -1,0 +1,22 @@
+{
+  "name": "hashroom",
+  "version": "1.0.0",
+  "description": "HASHROOM: Mining Tycoon — A 2D pixel-art cryptocurrency mining business simulation game.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
+    "phaser": "^3.87.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  }
+}
