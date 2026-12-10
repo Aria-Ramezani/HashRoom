@@ -1,4 +1,9 @@
 import type { DbEngine } from '../types';
+import {
+  EXPANSION_MIGRATION_NAME,
+  EXPANSION_MIGRATION_VERSION,
+  MIGRATION_002_SQL,
+} from './002_expansion';
 
 export const INITIAL_MIGRATION_VERSION = 1;
 export const INITIAL_MIGRATION_NAME = '001_initial';
@@ -228,6 +233,25 @@ export async function runMigrations(engine: DbEngine): Promise<number> {
     await engine.transaction(statements);
   } else {
     await engine.exec(`PRAGMA foreign_keys = ON;`);
+  }
+
+  const rows2 = await engine.query<{ version: number }>(
+    `SELECT version FROM schema_migrations WHERE version = ?`,
+    [EXPANSION_MIGRATION_VERSION],
+  );
+  if (rows2.length === 0) {
+    const statements2 = [
+      ...MIGRATION_002_SQL.map((sql) => ({ sql })),
+      {
+        sql: `INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+        bind: [
+          EXPANSION_MIGRATION_VERSION,
+          EXPANSION_MIGRATION_NAME,
+          new Date().toISOString(),
+        ],
+      },
+    ];
+    await engine.transaction(statements2);
   }
 
   const latest = await engine.query<{ max_ver: number | null }>(

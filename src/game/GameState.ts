@@ -1,7 +1,14 @@
-import { GAME_VERSION, MINING_CONFIG, STARTING_STATE } from '../data/balance';
+import {
+  ELECTRICITY_CONFIG,
+  EMPLOYEE_CONFIG,
+  GAME_VERSION,
+  MINING_CONFIG,
+  STARTING_STATE,
+} from '../data/balance';
 import { CRYPTO_IDS, CRYPTO_MAP, CRYPTOCURRENCIES } from '../data/cryptocurrencies';
-import { CONTRACT_MAP, FLOOR_MAP } from '../data/floors';
+import { FLOOR_MAP } from '../data/floors';
 import { MACHINE_MAP } from '../data/machines';
+import { PROPERTY_MAP } from '../data/properties';
 import type {
   CryptoId,
   CryptoMarketState,
@@ -9,7 +16,12 @@ import type {
   GameState,
   MachineInstance,
   MarketPricePoint,
+  ParkingSlotState,
   PortfolioPosition,
+  PropertyDefinition,
+  PropertyInstance,
+  PropertyTierId,
+  YardState,
 } from '../types/game';
 
 let idCounter = 0;
@@ -51,6 +63,42 @@ function createInitialPortfolio(): Record<CryptoId, PortfolioPosition> {
 }
 
 /**
+ * Creates a YardState tailored to a PropertyDefinition, including parking bays,
+ * electrical distribution junction, house entrance, and helipad (for tiers 4 & 5).
+ */
+export function createYardForProperty(def: PropertyDefinition): YardState {
+  const parkingSlots: ParkingSlotState[] = [];
+  for (let i = 0; i < def.carSlots; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    parkingSlots.push({
+      slotIndex: i,
+      gridX: 1 + col * 3,
+      gridY: Math.max(1, def.yardHeight - 3 - row * 3),
+      vehicleInstanceId: null,
+    });
+  }
+
+  return {
+    width: def.yardWidth,
+    height: def.yardHeight,
+    houseDoorX: 1,
+    houseDoorY: 0,
+    junctionX: 3,
+    junctionY: 0,
+    objects: [],
+    parkingSlots,
+    helipad: def.hasHelipad
+      ? {
+          gridX: Math.max(4, def.yardWidth - 5),
+          gridY: Math.max(2, def.yardHeight - 5),
+          helicopterInstanceId: null,
+        }
+      : null,
+  };
+}
+
+/**
  * Builds 48 hours of deterministic-feeling historical price points ending at initialPrice.
  */
 function buildInitialMarketHistory(
@@ -63,7 +111,6 @@ function buildInitialMarketHistory(
   const hours = 48;
   const points: MarketPricePoint[] = [];
 
-  // Work backwards from initialPrice at t = 0 so the chart connects seamlessly.
   const prices = new Array<number>(hours + 1);
   prices[hours] = initialPrice;
 
@@ -124,8 +171,8 @@ function createInitialMarket(): Record<CryptoId, CryptoMarketState> {
  * Creates a fresh GameState for a new campaign.
  */
 export function createInitialGameState(): GameState {
-  const starterFloorDef = FLOOR_MAP.starter_room;
-  const starterContract = CONTRACT_MAP[STARTING_STATE.contractId];
+  const starterPropDef = PROPERTY_MAP.starter_house;
+  const starterFloorDef = FLOOR_MAP[starterPropDef.defaultFloorDefId];
   const starterMachineDef = MACHINE_MAP.minihash_100;
 
   const starterMachineId = generateId('mach');
@@ -138,6 +185,10 @@ export function createInitialGameState(): GameState {
     totalMined: 0,
     poolFeeRate: MINING_CONFIG.defaultPoolFeeRate,
     overheated: false,
+    purchasedPrice: starterMachineDef.price,
+    purchasedAtMinutes: 0,
+    operatingHours: 0,
+    repairsCount: 0,
   };
 
   const starterRackId = generateId('rack');
@@ -163,6 +214,10 @@ export function createInitialGameState(): GameState {
         gridY: 1,
         rotation: 0,
         slots: [starterMachineId, null],
+        purchasedPrice: 250,
+        purchasedAtMinutes: 0,
+        operatingHours: 0,
+        repairsCount: 0,
       },
       {
         instanceId: deskId,
@@ -171,6 +226,8 @@ export function createInitialGameState(): GameState {
         gridX: 8,
         gridY: 5,
         rotation: 0,
+        purchasedPrice: 140,
+        purchasedAtMinutes: 0,
       },
       {
         instanceId: chairId,
@@ -179,14 +236,31 @@ export function createInitialGameState(): GameState {
         gridX: 8,
         gridY: 6,
         rotation: 0,
+        purchasedPrice: 80,
+        purchasedAtMinutes: 0,
       },
     ],
     temperature: starterFloorDef.ambientTemp,
     upgrades: [],
+    floorStyleId: 'classic_wood',
+    wallpaperStyleId: 'light_neutral',
+  };
+
+  const starterProperty: PropertyInstance = {
+    instanceId: generateId('prop'),
+    definitionId: 'starter_house',
+    name: starterPropDef.name,
+    floors: [starterFloor],
+    activeFloorId: starterFloor.instanceId,
+    yard: createYardForProperty(starterPropDef),
+    utilityCapacityWatts: ELECTRICITY_CONFIG.baseUtilityCapacityWatts,
+    unlockedAtMinutes: 0,
   };
 
   return {
     version: GAME_VERSION,
+    language: 'en',
+    playerLevel: 1,
     cash: STARTING_STATE.cash,
     hunger: STARTING_STATE.hunger,
     health: STARTING_STATE.health,
@@ -199,13 +273,19 @@ export function createInitialGameState(): GameState {
       totalMinutes: 0,
       speed: 1,
     },
+    viewMode: 'interior',
+    activePropertyId: starterProperty.instanceId,
+    properties: [starterProperty],
     activeFloorId: starterFloor.instanceId,
-    floors: [starterFloor],
+    floors: starterProperty.floors,
     inventory: {
       racks: [],
       machines: [],
       cooling: [],
       decorations: [],
+      workstations: [],
+      wallDecor: [],
+      yardPower: [],
       foods: {
         instant_noodles: 1,
       },
@@ -215,16 +295,46 @@ export function createInitialGameState(): GameState {
     },
     wallets: createZeroCoinMap(),
     electricity: {
-      contractId: starterContract.id,
-      capacityWatts: starterContract.capacityWatts,
+      contractId: STARTING_STATE.contractId,
+      capacityWatts: starterProperty.utilityCapacityWatts,
+      utilityCapacityWatts: starterProperty.utilityCapacityWatts,
+      yardGenerationWatts: 0,
+      solarWatts: 0,
+      windWatts: 0,
+      dieselWatts: 0,
+      batteryDischargeWatts: 0,
+      batteryChargeWatts: 0,
+      batteryStoredKwh: 0,
+      batteryCapacityKwh: 0,
+      gridImportWatts: starterMachineDef.powerWatts,
       currentDemandWatts: starterMachineDef.powerWatts,
       status: 'ONLINE',
       breakerTripped: false,
       disconnectedForUnpaidBill: false,
+      loadSheddingActive: false,
+      autoDispatchGenerators: true,
       currentMonthKwh: 0,
+      currentMonthGridImportKwh: 0,
+      currentMonthFuelCost: 0,
+      currentMonthMaintenanceCost: 0,
+      totalFuelSpent: 0,
       reconnectionFeeDue: 0,
     },
     bills: [],
+    employees: [],
+    traders: {},
+    traderRecruitment: {
+      candidates: [],
+      remainingSeconds: EMPLOYEE_CONFIG.traderRefreshIntervalSeconds,
+      cycleCount: 0,
+    },
+    payrollHistory: [],
+    lastPayrollMonth: 1,
+    lastPayrollYear: 1,
+    equipmentSales: [],
+    ownedFloorStyles: ['classic_wood'],
+    ownedWallpapers: ['light_neutral'],
+    vehicles: [],
     market: createInitialMarket(),
     portfolio: createInitialPortfolio(),
     activeMarketEvents: [],
@@ -240,6 +350,10 @@ export function createInitialGameState(): GameState {
       totalMachinesPurchased: 1,
       highestDailyRevenue: 0,
       currentDayRevenue: 0,
+      totalSalariesPaid: 0,
+      totalCommissionsPaid: 0,
+      totalEquipmentSoldValue: 0,
+      totalRepairsCompleted: 0,
     },
     audio: {
       musicVolume: 0.45,
@@ -298,8 +412,7 @@ function migrateCoinNumberMap(
 
 /**
  * Validates a parsed save payload and migrates older versions when possible.
- * Maps legacy 'HASH' references cleanly to 'BYTE' and backfills new cryptocurrencies.
- * Returns null if the data is malformed or unrecoverable.
+ * Preserves v1 saves cleanly by migrating them into Property 1 (Starter House) + Yard.
  */
 export function validateAndMigrateState(raw: unknown): GameState | null {
   if (!isRecord(raw)) return null;
@@ -315,8 +428,8 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
     typeof raw.activeFloorId !== 'string' ||
     !isRecord(raw.inventory) ||
     !isRecord(raw.machinesById) ||
-    !isRecord(raw.wallets) ||
     !isRecord(raw.electricity) ||
+    !isRecord(raw.wallets) ||
     !isRecord(raw.market)
   ) {
     return null;
@@ -334,7 +447,6 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
     return null;
   }
 
-  // Require at least PIXEL, NOVA, and either BYTE or legacy HASH in wallets & market
   const hasPixel =
     isFiniteNumber(raw.wallets.PIXEL) &&
     isRecord(raw.market.PIXEL) &&
@@ -371,11 +483,8 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
 
   const base = createInitialGameState();
   const state = raw as unknown as GameState;
-
-  // Migrate wallets
   const wallets = migrateCoinNumberMap(raw.wallets, base.wallets);
 
-  // Migrate market
   const rawMarket = raw.market as Record<string, unknown>;
   const market = {} as Record<CryptoId, CryptoMarketState>;
   for (const coin of CRYPTO_IDS) {
@@ -425,7 +534,6 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
     }
   }
 
-  // Migrate portfolio
   const portfolio = createInitialPortfolio();
   if (isRecord(raw.portfolio)) {
     for (const coin of CRYPTO_IDS) {
@@ -451,10 +559,10 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
     }
   }
 
-  // Migrate machinesById & inventory.machines
   const machinesById: Record<string, MachineInstance> = {};
   for (const [id, m] of Object.entries(state.machinesById)) {
     if (!m) continue;
+    const mDef = MACHINE_MAP[m.definitionId];
     machinesById[id] = {
       ...m,
       targetCoin: migrateCoinId(m.targetCoin),
@@ -462,6 +570,10 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
         ? m.poolFeeRate
         : MINING_CONFIG.defaultPoolFeeRate,
       overheated: Boolean(m.overheated),
+      purchasedPrice: isFiniteNumber(m.purchasedPrice) ? m.purchasedPrice : (mDef?.price ?? 0),
+      purchasedAtMinutes: isFiniteNumber(m.purchasedAtMinutes) ? m.purchasedAtMinutes : 0,
+      operatingHours: isFiniteNumber(m.operatingHours) ? m.operatingHours : 0,
+      repairsCount: isFiniteNumber(m.repairsCount) ? m.repairsCount : 0,
     };
   }
 
@@ -472,7 +584,6 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
       })
     : [];
 
-  // Migrate activeMarketEvents & transactions
   const activeMarketEvents = Array.isArray(state.activeMarketEvents)
     ? state.activeMarketEvents.map((ev) => ({
         ...ev,
@@ -491,37 +602,150 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
 
   const rawStats = isRecord(raw.stats) ? raw.stats : {};
 
-  const activeFloorExists = state.floors.some(
-    (floor) => floor.instanceId === state.activeFloorId,
-  );
+  // Migrate properties (wrap legacy v1 floors into Starter House if missing)
+  let properties: PropertyInstance[] = Array.isArray(raw.properties) && raw.properties.length > 0
+    ? (raw.properties as PropertyInstance[])
+    : [];
+
+  if (properties.length === 0) {
+    const starterPropDef = PROPERTY_MAP.starter_house;
+    const migratedFloors: FloorInstance[] = state.floors.map((f) => ({
+      ...f,
+      floorStyleId: f.floorStyleId ?? (f.definitionId === 'starter_room' ? 'classic_wood' : 'industrial_concrete'),
+      wallpaperStyleId: f.wallpaperStyleId ?? (f.definitionId === 'starter_room' ? 'light_neutral' : 'dark_industrial'),
+    }));
+    const validActiveFloor = migratedFloors.some((f) => f.instanceId === state.activeFloorId)
+      ? state.activeFloorId
+      : migratedFloors[0].instanceId;
+
+    properties = [
+      {
+        instanceId: base.activePropertyId,
+        definitionId: 'starter_house',
+        name: starterPropDef.name,
+        floors: migratedFloors,
+        activeFloorId: validActiveFloor,
+        yard: createYardForProperty(starterPropDef),
+        utilityCapacityWatts: isFiniteNumber(state.electricity.utilityCapacityWatts)
+          ? state.electricity.utilityCapacityWatts
+          : ELECTRICITY_CONFIG.baseUtilityCapacityWatts,
+        unlockedAtMinutes: 0,
+      },
+    ];
+  } else {
+    properties = properties.map((p) => {
+      const def = PROPERTY_MAP[p.definitionId as PropertyTierId] ?? PROPERTY_MAP.starter_house;
+      const pFloors = Array.isArray(p.floors) && p.floors.length > 0 ? p.floors : base.floors;
+      return {
+        ...p,
+        floors: pFloors.map((f) => ({
+          ...f,
+          floorStyleId: f.floorStyleId ?? 'classic_wood',
+          wallpaperStyleId: f.wallpaperStyleId ?? 'light_neutral',
+        })),
+        activeFloorId: pFloors.some((f) => f.instanceId === p.activeFloorId)
+          ? p.activeFloorId
+          : pFloors[0].instanceId,
+        yard: p.yard ?? createYardForProperty(def),
+        utilityCapacityWatts: isFiniteNumber(p.utilityCapacityWatts)
+          ? p.utilityCapacityWatts
+          : def.baseUtilityWatts,
+        unlockedAtMinutes: isFiniteNumber(p.unlockedAtMinutes) ? p.unlockedAtMinutes : 0,
+      };
+    });
+  }
+
+  const activeProp =
+    properties.find((p) => p.instanceId === raw.activePropertyId) ?? properties[0];
+
+  const activeFloorId = activeProp.floors.some((f) => f.instanceId === state.activeFloorId)
+    ? state.activeFloorId
+    : activeProp.activeFloorId;
+  activeProp.activeFloorId = activeFloorId;
+
+  const rawElec = raw.electricity as Record<string, unknown>;
+  const utilityWatts = isFiniteNumber(rawElec.utilityCapacityWatts)
+    ? rawElec.utilityCapacityWatts
+    : activeProp.utilityCapacityWatts;
 
   return {
     ...base,
     ...state,
     version: GAME_VERSION,
+    language: raw.language === 'fa' ? 'fa' : 'en',
+    playerLevel: isFiniteNumber(raw.playerLevel) ? Math.max(1, raw.playerLevel) : 1,
     cash: Math.max(0, state.cash),
-    activeFloorId: activeFloorExists
-      ? state.activeFloorId
-      : state.floors[0].instanceId,
+    viewMode: raw.viewMode === 'yard' ? 'yard' : 'interior',
+    activePropertyId: activeProp.instanceId,
+    properties,
+    activeFloorId,
+    floors: activeProp.floors,
     hunger: Math.max(0, Math.min(100, state.hunger)),
     health: Math.max(0, Math.min(100, state.health)),
     machinesById,
     wallets,
     market,
     portfolio,
+    electricity: {
+      ...base.electricity,
+      ...state.electricity,
+      utilityCapacityWatts: utilityWatts,
+      capacityWatts: isFiniteNumber(state.electricity.capacityWatts)
+        ? state.electricity.capacityWatts
+        : utilityWatts,
+      autoDispatchGenerators:
+        typeof rawElec.autoDispatchGenerators === 'boolean'
+          ? rawElec.autoDispatchGenerators
+          : true,
+    },
     inventory: {
       racks: Array.isArray(state.inventory.racks) ? state.inventory.racks : [],
       machines: inventoryMachines,
-      cooling: Array.isArray(state.inventory.cooling)
-        ? state.inventory.cooling
-        : [],
-      decorations: Array.isArray(state.inventory.decorations)
-        ? state.inventory.decorations
-        : [],
+      cooling: Array.isArray(state.inventory.cooling) ? state.inventory.cooling : [],
+      decorations: Array.isArray(state.inventory.decorations) ? state.inventory.decorations : [],
+      workstations: Array.isArray(state.inventory.workstations) ? state.inventory.workstations : [],
+      wallDecor: Array.isArray(state.inventory.wallDecor) ? state.inventory.wallDecor : [],
+      yardPower: Array.isArray(state.inventory.yardPower) ? state.inventory.yardPower : [],
       foods: isRecord(state.inventory.foods)
         ? (state.inventory.foods as Record<string, number>)
         : {},
     },
+    employees: Array.isArray(raw.employees) ? (raw.employees as GameState['employees']) : [],
+    traders: isRecord(raw.traders) ? (raw.traders as GameState['traders']) : {},
+    traderRecruitment: isRecord(raw.traderRecruitment)
+      ? {
+          candidates: Array.isArray(raw.traderRecruitment.candidates)
+            ? (raw.traderRecruitment.candidates as GameState['traderRecruitment']['candidates'])
+            : [],
+          remainingSeconds: isFiniteNumber(raw.traderRecruitment.remainingSeconds)
+            ? raw.traderRecruitment.remainingSeconds
+            : EMPLOYEE_CONFIG.traderRefreshIntervalSeconds,
+          cycleCount: isFiniteNumber(raw.traderRecruitment.cycleCount)
+            ? raw.traderRecruitment.cycleCount
+            : 0,
+        }
+      : base.traderRecruitment,
+    payrollHistory: Array.isArray(raw.payrollHistory)
+      ? (raw.payrollHistory as GameState['payrollHistory'])
+      : [],
+    lastPayrollMonth: isFiniteNumber(raw.lastPayrollMonth)
+      ? raw.lastPayrollMonth
+      : state.time.month,
+    lastPayrollYear: isFiniteNumber(raw.lastPayrollYear)
+      ? raw.lastPayrollYear
+      : state.time.year,
+    equipmentSales: Array.isArray(raw.equipmentSales)
+      ? (raw.equipmentSales as GameState['equipmentSales'])
+      : [],
+    ownedFloorStyles: Array.isArray(raw.ownedFloorStyles)
+      ? (raw.ownedFloorStyles as string[])
+      : ['classic_wood'],
+    ownedWallpapers: Array.isArray(raw.ownedWallpapers)
+      ? (raw.ownedWallpapers as string[])
+      : ['light_neutral'],
+    vehicles: Array.isArray(raw.vehicles)
+      ? (raw.vehicles as GameState['vehicles'])
+      : [],
     bills: Array.isArray(state.bills) ? state.bills : [],
     activeMarketEvents,
     transactions,

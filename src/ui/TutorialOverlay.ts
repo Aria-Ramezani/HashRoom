@@ -1,60 +1,23 @@
 import { eventBus } from '../game/EventBus';
+import { t } from '../i18n';
 import type { GameState, NavSection } from '../types/game';
 
 interface TutorialStepDef {
-  title: string;
-  body: string;
+  titleKey: string;
+  bodyKey: string;
   targetSection?: NavSection;
-  actionLabel?: string;
+  actionKey?: string;
 }
 
 const TUTORIAL_STEPS: TutorialStepDef[] = [
-  {
-    title: '1/8 • Welcome to HASHROOM!',
-    body: 'This is your starter mining studio. Use the top HUD to monitor cash, power load, room temperature, and survival. Let’s set up your first rig!',
-  },
-  {
-    title: '2/8 • Buy a Mining Rack',
-    body: 'Open the Shop and go to Mining Racks. Buy a Basic Shelf ($250) to hold your mining machines.',
-    targetSection: 'shop',
-    actionLabel: 'Open Shop',
-  },
-  {
-    title: '3/8 • Place Your Rack',
-    body: 'Open Inventory -> Unplaced Racks and click "Place in Room". Click any green floor tile in your room to place the rack.',
-    targetSection: 'inventory',
-    actionLabel: 'Open Inventory',
-  },
-  {
-    title: '4/8 • Buy & Install a Machine',
-    body: 'Buy a MiniHash S1 ($350) in the Shop, then click your placed Rack in the Mining Room to install it into a slot.',
-    targetSection: 'shop',
-    actionLabel: 'Open Shop',
-  },
-  {
-    title: '5/8 • Monitor Mining & Power',
-    body: 'Your rig mines automatically while Power is ONLINE! Check Mining Mgmt to toggle rigs, switch target coins, or repair durability.',
-    targetSection: 'mining',
-    actionLabel: 'Open Mining Mgmt',
-  },
-  {
-    title: '6/8 • Sell Coins on the Market',
-    body: 'Once you mine PIXEL, HASH, or NOVA, open the Market to track live price charts and sell your coins for cash.',
-    targetSection: 'market',
-    actionLabel: 'Open Market',
-  },
-  {
-    title: '7/8 • Keep Yourself Fed',
-    body: 'Don’t forget survival! Your Hunger drops over time. Buy snacks in Shop -> Food & Supplies and eat them in Survival or Inventory.',
-    targetSection: 'survival',
-    actionLabel: 'Open Survival',
-  },
-  {
-    title: '8/8 • Bills & Expansion',
-    body: 'Pay monthly electricity bills on time in Electricity to avoid disconnection. As profits grow, buy cooling, power upgrades, and bigger floors!',
-    targetSection: 'electricity',
-    actionLabel: 'Open Electricity',
-  },
+  { titleKey: 'tutorial.step1Title', bodyKey: 'tutorial.step1Body' },
+  { titleKey: 'tutorial.step2Title', bodyKey: 'tutorial.step2Body', targetSection: 'shop', actionKey: 'tutorial.step2Action' },
+  { titleKey: 'tutorial.step3Title', bodyKey: 'tutorial.step3Body', targetSection: 'inventory', actionKey: 'tutorial.step3Action' },
+  { titleKey: 'tutorial.step4Title', bodyKey: 'tutorial.step4Body', targetSection: 'shop', actionKey: 'tutorial.step4Action' },
+  { titleKey: 'tutorial.step5Title', bodyKey: 'tutorial.step5Body', targetSection: 'mining', actionKey: 'tutorial.step5Action' },
+  { titleKey: 'tutorial.step6Title', bodyKey: 'tutorial.step6Body', targetSection: 'market', actionKey: 'tutorial.step6Action' },
+  { titleKey: 'tutorial.step7Title', bodyKey: 'tutorial.step7Body', targetSection: 'survival', actionKey: 'tutorial.step7Action' },
+  { titleKey: 'tutorial.step8Title', bodyKey: 'tutorial.step8Body', targetSection: 'electricity', actionKey: 'tutorial.step8Action' },
 ];
 
 export class TutorialOverlay {
@@ -124,18 +87,18 @@ export class TutorialOverlay {
     this.el.style.display = 'flex';
     this.el.innerHTML = `
       <div class="tutorial-header">
-        <span class="tutorial-step-badge">${def.title}</span>
-        <button class="btn btn-sm" data-tut-action="skip">Skip Tutorial</button>
+        <span class="tutorial-step-badge">${t(def.titleKey)}</span>
+        <button class="btn btn-sm" data-tut-action="skip">${t('tutorial.skip')}</button>
       </div>
-      <div class="tutorial-text">${def.body}</div>
+      <div class="tutorial-text">${t(def.bodyKey)}</div>
       <div class="tutorial-actions">
-        ${stepIdx > 0 ? '<button class="btn btn-sm" data-tut-action="prev">Back</button>' : ''}
+        ${stepIdx > 0 ? `<button class="btn btn-sm" data-tut-action="prev">${t('tutorial.back')}</button>` : ''}
         ${
-          def.targetSection && def.actionLabel
-            ? `<button class="btn btn-sm btn-amber" data-tut-action="go" data-section="${def.targetSection}">${def.actionLabel}</button>`
+          def.targetSection && def.actionKey
+            ? `<button class="btn btn-sm btn-amber" data-tut-action="go" data-section="${def.targetSection}">${t(def.actionKey)}</button>`
             : ''
         }
-        <button class="btn btn-sm btn-primary" data-tut-action="next">${isLast ? 'Finish' : 'Next'}</button>
+        <button class="btn btn-sm btn-primary" data-tut-action="next">${isLast ? t('tutorial.finish') : t('tutorial.next')}</button>
       </div>
     `;
   }

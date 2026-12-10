@@ -1,5 +1,6 @@
 import { eventBus } from '../game/EventBus';
 import { gameController } from '../game/GameController';
+import { t } from '../i18n';
 import {
   persistBlackjackRoundToDb,
   persistCasinoExchangeToDb,
@@ -900,19 +901,19 @@ export class CasinoPanel {
         <div class="casino-top-bar">
           <div class="casino-balances">
             <div class="casino-bal-pill">
-              <span class="casino-bal-label">In-Game Cash</span>
+              <span class="casino-bal-label">${t('casino.cash')}</span>
               <span class="casino-bal-val" data-casino-cash>${formatUsd(state.cash)}</span>
             </div>
             <div class="casino-bal-pill">
-              <span class="casino-bal-label">Casino Chips</span>
+              <span class="casino-bal-label">${t('casino.chips')}</span>
               <span class="casino-bal-val chips" data-casino-chips>${casino.chips.toFixed(2)} CHIPS</span>
             </div>
           </div>
           <div class="casino-tabs">
-            ${this.tabButton('lobby', 'Lobby & Cashier')}
-            ${this.tabButton('blackjack', 'Blackjack')}
-            ${this.tabButton('roulette', 'Roulette')}
-            ${this.tabButton('history', 'History & Fairness')}
+            ${this.tabButton('lobby', t('casino.tabLobby'))}
+            ${this.tabButton('blackjack', t('casino.tabBlackjack'))}
+            ${this.tabButton('roulette', t('casino.tabRoulette'))}
+            ${this.tabButton('history', t('casino.tabHistory'))}
           </div>
         </div>
         <div class="casino-body">${tabHtml}</div>
@@ -936,56 +937,55 @@ export class CasinoPanel {
     return `
       <div class="casino-grid-2">
         <div class="casino-card-box">
-          <h3 style="margin:0 0 8px 0; color:#fbbf24;">Fictional Chip Cashier</h3>
+          <h3 style="margin:0 0 8px 0; color:#fbbf24;">${t('casino.cashierTitle')}</h3>
           <p class="item-desc" style="margin:0 0 10px 0;">
-            Exchange in-game cash for fictional casino chips at 1:1. All outcomes use cryptographic
-            <code>crypto.getRandomValues()</code> and atomic round IDs.
+            ${t('casino.cashierDesc')}
           </p>
           <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
             <input type="number" min="1" step="1" value="100" data-casino-input="exchange"
               style="flex:1; min-width:110px; padding:6px 8px; border-radius:6px; border:1px solid rgba(148,163,184,0.35); background:#0f172a; color:#fff;" />
-            <button class="btn btn-primary" data-casino-action="buy-chips">Buy Chips</button>
-            <button class="btn" data-casino-action="cashout-chips">Cash Out</button>
+            <button class="btn btn-primary" data-casino-action="buy-chips">${t('casino.buyChips')}</button>
+            <button class="btn" data-casino-action="cashout-chips">${t('casino.cashOut')}</button>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            <button class="btn" data-casino-action="buy-chips" data-amount="50">+$50 Chips</button>
-            <button class="btn" data-casino-action="buy-chips" data-amount="250">+$250 Chips</button>
-            <button class="btn" data-casino-action="buy-chips" data-amount="1000">+$1k Chips</button>
-            <button class="btn" data-casino-action="cashout-chips" data-amount="max">Cash Out All</button>
+            <button class="btn" data-casino-action="buy-chips" data-amount="50">+${formatUsd(50, 0)}</button>
+            <button class="btn" data-casino-action="buy-chips" data-amount="250">+${formatUsd(250, 0)}</button>
+            <button class="btn" data-casino-action="buy-chips" data-amount="1000">+${formatUsd(1000, 0)}</button>
+            <button class="btn" data-casino-action="cashout-chips" data-amount="max">${t('casino.cashOutAll')}</button>
           </div>
         </div>
 
         <div class="casino-card-box">
-          <h3 style="margin:0 0 8px 0; color:#38bdf8;">Casino Stats</h3>
+          <h3 style="margin:0 0 8px 0; color:#38bdf8;">${t('casino.statsTitle')}</h3>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px;">
-            <div>Rounds Played: <strong>${casino.stats.roundsPlayed}</strong></div>
-            <div>Blackjack / Roulette: <strong>${casino.stats.blackjackRounds} / ${casino.stats.rouletteRounds}</strong></div>
-            <div>Total Wagered: <strong>${casino.stats.totalWagered.toFixed(2)}</strong></div>
-            <div>Total Won: <strong>${casino.stats.totalWon.toFixed(2)}</strong></div>
-            <div>Net Profit: <strong style="color:${netProfit >= 0 ? '#4ade80' : '#f87171'};">${netProfit >= 0 ? '+' : ''}${netProfit.toFixed(2)}</strong></div>
-            <div>Biggest Win: <strong style="color:#fbbf24;">+${casino.stats.biggestWin.toFixed(2)}</strong></div>
+            <div>${t('casino.roundsPlayed')}: <strong>${casino.stats.roundsPlayed}</strong></div>
+            <div>${t('casino.splitCount')}: <strong>${casino.stats.blackjackRounds} / ${casino.stats.rouletteRounds}</strong></div>
+            <div>${t('casino.totalWagered')}: <strong>${casino.stats.totalWagered.toFixed(2)}</strong></div>
+            <div>${t('casino.totalWon')}: <strong>${casino.stats.totalWon.toFixed(2)}</strong></div>
+            <div>${t('casino.netProfit')}: <strong style="color:${netProfit >= 0 ? '#4ade80' : '#f87171'};">${netProfit >= 0 ? '+' : ''}${netProfit.toFixed(2)}</strong></div>
+            <div>${t('casino.biggestWin')}: <strong style="color:#fbbf24;">+${casino.stats.biggestWin.toFixed(2)}</strong></div>
           </div>
         </div>
       </div>
 
       <div class="casino-grid-2" style="margin-top:12px;">
         <div class="casino-card-box">
-          <h3 style="margin:0 0 6px 0;">Blackjack (6-Deck Shoe)</h3>
+          <h3 style="margin:0 0 6px 0;">${t('casino.bjTitle')}</h3>
           <p class="item-desc" style="margin:0 0 10px 0;">
-            3:2 natural Blackjack, Dealer stands on soft 17, Hit, Stand, Double Down, and multi-hand Split.
+            ${t('casino.bjDesc')}
           </p>
           <button class="btn btn-primary" data-casino-action="switch-tab" data-tab="blackjack">
-            Play Blackjack
+            ${t('casino.playBj')}
           </button>
         </div>
 
         <div class="casino-card-box">
-          <h3 style="margin:0 0 6px 0;">European Roulette (Single Zero)</h3>
+          <h3 style="margin:0 0 6px 0;">${t('casino.rlTitle')}</h3>
           <p class="item-desc" style="margin:0 0 10px 0;">
-            37-pocket European wheel (0-36). Straight 35:1, Dozens/Columns 2:1, Red/Black/Even/Odd/Low/High 1:1.
+            ${t('casino.rlDesc')}
           </p>
           <button class="btn btn-primary" data-casino-action="switch-tab" data-tab="roulette">
-            Play Roulette
+            ${t('casino.playRl')}
           </button>
         </div>
       </div>
@@ -1100,19 +1100,19 @@ export class CasinoPanel {
           ${
             inTurn
               ? `<div style="display:flex; flex-wrap:wrap; gap:8px;">
-                  <button class="btn btn-primary" data-casino-action="bj-hit">Hit</button>
-                  <button class="btn" data-casino-action="bj-stand">Stand</button>
-                  <button class="btn" data-casino-action="bj-double" ${canDouble ? '' : 'disabled'}>Double Down</button>
-                  <button class="btn" data-casino-action="bj-split" ${canSplit ? '' : 'disabled'}>Split</button>
+                  <button class="btn btn-primary" data-casino-action="bj-hit">${t('casino.hit')}</button>
+                  <button class="btn" data-casino-action="bj-stand">${t('casino.stand')}</button>
+                  <button class="btn" data-casino-action="bj-double" ${canDouble ? '' : 'disabled'}>${t('casino.doubleDown')}</button>
+                  <button class="btn" data-casino-action="bj-split" ${canSplit ? '' : 'disabled'}>${t('casino.split')}</button>
                 </div>`
               : `<div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
                   ${this.renderChipSelector()}
                   <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                    <span style="font-size:13px; color:#fbbf24;">Bet: <strong>${this.bjBetAmount.toFixed(2)}</strong></span>
-                    <button class="btn" data-casino-action="bj-add-bet">+Chip</button>
-                    <button class="btn" data-casino-action="bj-rebet">Rebet</button>
-                    <button class="btn" data-casino-action="bj-clear-bet">Clear</button>
-                    <button class="btn btn-primary" data-casino-action="bj-deal">Deal Hand</button>
+                    <span style="font-size:13px; color:#fbbf24;">${t('casino.bet')}: <strong>${this.bjBetAmount.toFixed(2)}</strong></span>
+                    <button class="btn" data-casino-action="bj-add-bet">+${t('casino.chip')}</button>
+                    <button class="btn" data-casino-action="bj-rebet">${t('casino.rebet')}</button>
+                    <button class="btn" data-casino-action="bj-clear-bet">${t('casino.clear')}</button>
+                    <button class="btn btn-primary" data-casino-action="bj-deal">${t('casino.dealHand')}</button>
                   </div>
                 </div>`
           }
@@ -1264,12 +1264,12 @@ export class CasinoPanel {
           <div class="casino-card-box" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
             ${this.renderChipSelector()}
             <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-              <span style="font-size:13px; color:#fbbf24;">Total Bet: <strong>${totalBet.toFixed(2)}</strong></span>
-              <button class="btn" data-casino-action="rl-undo" ${this.isSpinning ? 'disabled' : ''}>Undo</button>
-              <button class="btn" data-casino-action="rl-rebet" ${this.isSpinning ? 'disabled' : ''}>Rebet</button>
-              <button class="btn" data-casino-action="rl-clear" ${this.isSpinning ? 'disabled' : ''}>Clear</button>
+              <span style="font-size:13px; color:#fbbf24;">${t('casino.totalBet')}: <strong>${totalBet.toFixed(2)}</strong></span>
+              <button class="btn" data-casino-action="rl-undo" ${this.isSpinning ? 'disabled' : ''}>${t('casino.undo')}</button>
+              <button class="btn" data-casino-action="rl-rebet" ${this.isSpinning ? 'disabled' : ''}>${t('casino.rebet')}</button>
+              <button class="btn" data-casino-action="rl-clear" ${this.isSpinning ? 'disabled' : ''}>${t('casino.clear')}</button>
               <button class="btn btn-primary" data-casino-action="rl-spin" ${this.isSpinning ? 'disabled' : ''}>
-                ${this.isSpinning ? 'Spinning...' : 'Spin Wheel'}
+                ${this.isSpinning ? t('casino.spinning') : t('casino.spinWheel')}
               </button>
             </div>
           </div>
@@ -1316,41 +1316,41 @@ export class CasinoPanel {
 
     return `
       <div class="casino-card-box" style="margin-bottom:12px;">
-        <h3 style="margin:0 0 8px 0; color:#fbbf24;">Recent Settled Rounds (Atomic Round IDs)</h3>
+        <h3 style="margin:0 0 8px 0; color:#fbbf24;">${t('casino.recentRounds')}</h3>
         <div style="overflow-x:auto;">
           <table class="casino-history-table">
             <thead>
               <tr>
-                <th>Round ID</th>
-                <th>Game</th>
-                <th>Wager</th>
-                <th>Payout</th>
-                <th>Net</th>
-                <th>Summary</th>
+                <th>${t('casino.roundId')}</th>
+                <th>${t('casino.game')}</th>
+                <th>${t('casino.wager')}</th>
+                <th>${t('casino.payout')}</th>
+                <th>${t('casino.net')}</th>
+                <th>${t('casino.summary')}</th>
               </tr>
             </thead>
             <tbody>
-              ${roundsRows || '<tr><td colspan="6" style="color:#94a3b8;">No rounds played yet.</td></tr>'}
+              ${roundsRows || `<tr><td colspan="6" style="color:#94a3b8;">${t('casino.noRounds')}</td></tr>`}
             </tbody>
           </table>
         </div>
       </div>
 
       <div class="casino-card-box">
-        <h3 style="margin:0 0 8px 0; color:#38bdf8;">Casino Transaction Ledger</h3>
+        <h3 style="margin:0 0 8px 0; color:#38bdf8;">${t('casino.ledger')}</h3>
         <div style="overflow-x:auto;">
           <table class="casino-history-table">
             <thead>
               <tr>
-                <th>Type</th>
-                <th>Source</th>
-                <th>Amount</th>
-                <th>Chips After</th>
-                <th>Details</th>
+                <th>${t('casino.type')}</th>
+                <th>${t('casino.source')}</th>
+                <th>${t('casino.amount')}</th>
+                <th>${t('casino.chipsAfter')}</th>
+                <th>${t('casino.details')}</th>
               </tr>
             </thead>
             <tbody>
-              ${txRows || '<tr><td colspan="5" style="color:#94a3b8;">No casino transactions yet.</td></tr>'}
+              ${txRows || `<tr><td colspan="5" style="color:#94a3b8;">${t('casino.noTx')}</td></tr>`}
             </tbody>
           </table>
         </div>

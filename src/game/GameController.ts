@@ -2,8 +2,14 @@ import { GameState } from '../types/game';
 import { createInitialGameState } from './GameState';
 import { eventBus } from './EventBus';
 import { stepSimulation } from '../systems/SimulationEngine';
-import { loadGame, saveGame } from '../systems/SaveSystem';
+import {
+  getActiveSaveSlotId,
+  loadGame,
+  saveGame,
+  setActiveSaveSlotId,
+} from '../systems/SaveSystem';
 import { audioManager } from '../audio/AudioManager';
+import { getLanguage, setLanguage } from '../i18n';
 
 export class GameController {
   public state: GameState;
@@ -12,26 +18,32 @@ export class GameController {
 
   constructor() {
     this.state = createInitialGameState();
+    this.state.language = getLanguage();
     eventBus.on('sound:play', (payload) => {
       audioManager.playSfx(payload.key as Parameters<typeof audioManager.playSfx>[0]);
     });
   }
 
-  public startNewGame(): void {
+  public startNewGame(slotId = getActiveSaveSlotId(), label?: string): void {
+    setActiveSaveSlotId(slotId);
+    const activeLang = getLanguage();
     this.state = createInitialGameState();
+    this.state.language = activeLang;
     this.state.hasStarted = true;
     this.isPlaying = true;
     audioManager.applySettings(this.state.audio);
     audioManager.startMusic();
-    saveGame(this.state);
+    saveGame(this.state, slotId, label);
     eventBus.emit('game:start');
     eventBus.emit('state:changed', this.state);
   }
 
-  public continueGame(): boolean {
-    const loaded = loadGame();
+  public continueGame(slotId = getActiveSaveSlotId()): boolean {
+    setActiveSaveSlotId(slotId);
+    const loaded = loadGame(slotId);
     if (!loaded) return false;
     this.state = loaded;
+    setLanguage(this.state.language ?? 'en');
     this.state.hasStarted = true;
     this.isPlaying = true;
     audioManager.applySettings(this.state.audio);
@@ -41,12 +53,14 @@ export class GameController {
     return true;
   }
 
-  public loadState(newState: GameState): void {
+  public loadState(newState: GameState, slotId = getActiveSaveSlotId()): void {
+    setActiveSaveSlotId(slotId);
     this.state = newState;
+    setLanguage(this.state.language ?? 'en');
     this.state.hasStarted = true;
     this.isPlaying = true;
     audioManager.applySettings(this.state.audio);
-    saveGame(this.state);
+    saveGame(this.state, slotId);
     eventBus.emit('game:start');
     eventBus.emit('state:changed', this.state);
   }

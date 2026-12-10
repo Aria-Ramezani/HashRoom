@@ -3,6 +3,8 @@ import { DECORATION_MAP } from '../data/decorations';
 import { FOOD_MAP } from '../data/foods';
 import { MACHINE_MAP } from '../data/machines';
 import { RACK_MAP } from '../data/racks';
+import { FLOOR_STYLE_MAP, WALLPAPER_STYLE_MAP } from '../data/styles';
+import { WORKSTATION_MAP } from '../data/workstations';
 import { MINING_CONFIG } from '../data/balance';
 import { eventBus } from '../game/EventBus';
 import { generateId } from '../game/GameState';
@@ -23,7 +25,7 @@ export function buyMachine(
     return { ok: false, error: 'Insufficient cash.' };
   }
 
-  state.cash -= def.price;
+  state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
   const instanceId = generateId('mach');
   const machine: MachineInstance = {
     instanceId,
@@ -34,6 +36,10 @@ export function buyMachine(
     totalMined: 0,
     poolFeeRate: MINING_CONFIG.defaultPoolFeeRate,
     overheated: false,
+    purchasedPrice: def.price,
+    purchasedAtMinutes: state.time.totalMinutes,
+    operatingHours: 0,
+    repairsCount: 0,
   };
 
   state.machinesById[instanceId] = machine;
@@ -59,16 +65,23 @@ export function buyRack(
     return { ok: false, error: 'Insufficient cash.' };
   }
 
-  state.cash -= def.price;
+  state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
   const instanceId = generateId('rack');
-  state.inventory.racks.push({ instanceId, definitionId: def.id });
+  state.inventory.racks.push({
+    instanceId,
+    definitionId: def.id,
+    purchasedPrice: def.price,
+    purchasedAtMinutes: state.time.totalMinutes,
+    operatingHours: 0,
+    repairsCount: 0,
+  });
 
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true, instanceId };
 }
 
 /**
- * Purchases a cooling unit and adds it to inventory.
+ * Purchases a cooling unit (floor or wall-mounted) and adds it to inventory.
  */
 export function buyCooling(
   state: GameState,
@@ -82,16 +95,23 @@ export function buyCooling(
     return { ok: false, error: 'Insufficient cash.' };
   }
 
-  state.cash -= def.price;
+  state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
   const instanceId = generateId('cool');
-  state.inventory.cooling.push({ instanceId, definitionId: def.id });
+  state.inventory.cooling.push({
+    instanceId,
+    definitionId: def.id,
+    purchasedPrice: def.price,
+    purchasedAtMinutes: state.time.totalMinutes,
+    operatingHours: 0,
+    repairsCount: 0,
+  });
 
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true, instanceId };
 }
 
 /**
- * Purchases a decoration item and adds it to inventory.
+ * Purchases a decoration or wall decoration and adds it to the appropriate inventory list.
  */
 export function buyDecoration(
   state: GameState,
@@ -105,12 +125,105 @@ export function buyDecoration(
     return { ok: false, error: 'Insufficient cash.' };
   }
 
-  state.cash -= def.price;
-  const instanceId = generateId('deco');
-  state.inventory.decorations.push({ instanceId, definitionId: def.id });
+  state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  const instanceId = generateId(def.wallMounted ? 'wall' : 'deco');
+  const itemRef = {
+    instanceId,
+    definitionId: def.id,
+    purchasedPrice: def.price,
+    purchasedAtMinutes: state.time.totalMinutes,
+    operatingHours: 0,
+    repairsCount: 0,
+  };
+
+  if (def.wallMounted) {
+    state.inventory.wallDecor.push(itemRef);
+  } else {
+    state.inventory.decorations.push(itemRef);
+  }
 
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true, instanceId };
+}
+
+/**
+ * Purchases a workstation (office desk, technician bench, or trader desk) and adds it to inventory.
+ */
+export function buyWorkstation(
+  state: GameState,
+  defId: string,
+): { ok: boolean; instanceId?: string; error?: string } {
+  const def = WORKSTATION_MAP[defId];
+  if (!def) {
+    return { ok: false, error: 'Unknown workstation definition.' };
+  }
+  if (state.cash < def.price) {
+    return { ok: false, error: 'Insufficient cash.' };
+  }
+
+  state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  const instanceId = generateId('ws');
+  state.inventory.workstations.push({
+    instanceId,
+    definitionId: def.id,
+    purchasedPrice: def.price,
+    purchasedAtMinutes: state.time.totalMinutes,
+    operatingHours: 0,
+    repairsCount: 0,
+  });
+
+  eventBus.emit('sound:play', { key: 'buy' });
+  return { ok: true, instanceId };
+}
+
+/**
+ * Unlocks (if not already owned) and applies a floor style to the specified floor.
+ */
+export function buyAndApplyFloorStyle(
+  state: GameState,
+  floorId: string,
+  styleId: string,
+): { ok: boolean; error?: string } {
+  const def = FLOOR_STYLE_MAP[styleId];
+  if (!def) return { ok: false, error: 'Unknown floor style.' };
+  const floor = state.floors.find((f) => f.instanceId === floorId);
+  if (!floor) return { ok: false, error: 'Floor not found.' };
+
+  const alreadyOwned = state.ownedFloorStyles.includes(styleId);
+  if (!alreadyOwned) {
+    if (state.cash < def.price) return { ok: false, error: 'Insufficient cash.' };
+    state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+    state.ownedFloorStyles.push(styleId);
+  }
+
+  floor.floorStyleId = styleId;
+  eventBus.emit('sound:play', { key: alreadyOwned ? 'click' : 'buy' });
+  return { ok: true };
+}
+
+/**
+ * Unlocks (if not already owned) and applies a wallpaper style to the specified floor.
+ */
+export function buyAndApplyWallpaper(
+  state: GameState,
+  floorId: string,
+  wallpaperId: string,
+): { ok: boolean; error?: string } {
+  const def = WALLPAPER_STYLE_MAP[wallpaperId];
+  if (!def) return { ok: false, error: 'Unknown wallpaper style.' };
+  const floor = state.floors.find((f) => f.instanceId === floorId);
+  if (!floor) return { ok: false, error: 'Floor not found.' };
+
+  const alreadyOwned = state.ownedWallpapers.includes(wallpaperId);
+  if (!alreadyOwned) {
+    if (state.cash < def.price) return { ok: false, error: 'Insufficient cash.' };
+    state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+    state.ownedWallpapers.push(wallpaperId);
+  }
+
+  floor.wallpaperStyleId = wallpaperId;
+  eventBus.emit('sound:play', { key: alreadyOwned ? 'click' : 'buy' });
+  return { ok: true };
 }
 
 /**
@@ -134,7 +247,7 @@ export function buyFood(
     return { ok: false, error: 'Insufficient cash.' };
   }
 
-  state.cash -= totalCost;
+  state.cash = Math.max(0, Number((state.cash - totalCost).toFixed(8)));
   state.inventory.foods[def.id] = (state.inventory.foods[def.id] ?? 0) + qty;
 
   eventBus.emit('sound:play', { key: 'buy' });

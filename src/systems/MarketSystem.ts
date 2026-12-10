@@ -4,7 +4,11 @@ import { CRYPTO_IDS, CRYPTO_MAP, CRYPTOCURRENCIES } from '../data/cryptocurrenci
 import { DECORATION_MAP } from '../data/decorations';
 import { FLOOR_MAP, ROOM_UPGRADE_MAP } from '../data/floors';
 import { MACHINE_MAP } from '../data/machines';
+import { POWER_EQUIPMENT_MAP } from '../data/powerEquipment';
+import { PROPERTY_MAP } from '../data/properties';
 import { RACK_MAP } from '../data/racks';
+import { VEHICLE_MAP } from '../data/vehicles';
+import { WORKSTATION_MAP } from '../data/workstations';
 import { eventBus } from '../game/EventBus';
 import { formatDateLabel } from '../game/GameClock';
 import { generateId } from '../game/GameState';
@@ -15,8 +19,152 @@ import type {
   MarketTransaction,
 } from '../types/game';
 import { pushNotification } from './NotificationSystem';
+import { floorToDecimals, roundUsd } from '../utils/numberFormat';
 
 const MAX_TRANSACTIONS = 100;
+const COIN_DECIMALS = 8;
+const processedTradeKeys = new WeakMap<GameState, Set<string>>();
+
+function registerTradeIdempotency(state: GameState, key?: string): boolean {
+  if (!key) return true;
+  let set = processedTradeKeys.get(state);
+  if (!set) {
+    set = new Set<string>();
+    processedTradeKeys.set(state, set);
+  }
+  if (set.has(key)) return false;
+  set.add(key);
+  if (set.size > 500) {
+    const first = set.values().next().value;
+    if (first !== undefined) set.delete(first);
+  }
+  return true;
+}
+
+export interface MaxBuyQuote {
+  usdToSpend: number;
+  fee: number;
+  slippagePct: number;
+  executionPrice: number;
+  coinAmount: number;
+}
+
+export interface MaxSellQuote {
+  coinAmount: number;
+  grossUsd: number;
+  fee: number;
+  slippagePct: number;
+  executionPrice: number;
+  netUsd: number;
+}
+
+/**
+ * Authoritative maximum-buy calculation accounting for available cash,
+ * trading fees, slippage, and coin decimal precision.
+ * Guaranteed to satisfy usdToSpend <= state.cash.
+ */
+export function calculateMaxBuyQuote(
+  state: GameState,
+  coin: CryptoId,
+  fraction = 1,
+): MaxBuyQuote {
+  const safeCash = Math.max(0, Number.isFinite(state.cash) ? state.cash : 0);
+  const clampedFraction = Math.max(0, Math.min(1, fraction));
+  const rawCash = clampedFraction >= 1 ? safeCash : safeCash * clampedFraction;
+  const usdToSpend = floorToDecimals(rawCash, 2);
+
+  if (usdToSpend <= 0) {
+    const spot = state.market[coin]?.currentPrice ?? 0;
+    return { usdToSpend: 0, fee: 0, slippagePct: 0, executionPrice: spot, coinAmount: 0 };
+  }
+
+  const { slippagePct, executionPrice } = estimateTradeImpact(state, coin, 'BUY', usdToSpend);
+  const fee = usdToSpend * MARKET_CONFIG.transactionFeeRate;
+  const netUsd = Math.max(0, usdToSpend - fee);
+  const coinAmount = executionPrice > 0 ? floorToDecimals(netUsd / executionPrice, COIN_DECIMALS) : 0;
+
+  return {
+    usdToSpend,
+    fee,
+    slippagePct,
+    executionPrice,
+    coinAmount,
+  };
+}
+
+/**
+ * Computes the USD cost required to buy `coinQty` coins including fee & slippage.
+ */
+export function calculateBuyUsdForQty(
+  state: GameState,
+  coin: CryptoId,
+  coinQty: number,
+): { usdToSpend: number; fee: number; slippagePct: number; executionPrice: number } {
+  if (!Number.isFinite(coinQty) || coinQty <= 0) {
+    const spot = state.market[coin]?.currentPrice ?? 0;
+    return { usdToSpend: 0, fee: 0, slippagePct: 0, executionPrice: spot };
+  }
+  const spot = state.market[coin].currentPrice;
+  const feeRate = MARKET_CONFIG.transactionFeeRate;
+  // Two-pass fixed-point estimate for slippage-adjusted USD required
+  let estUsd = (coinQty * spot) / Math.max(0.01, 1 - feeRate);
+  let impact = estimateTradeImpact(state, coin, 'BUY', estUsd);
+  estUsd = (coinQty * impact.executionPrice) / Math.max(0.01, 1 - feeRate);
+  impact = estimateTradeImpact(state, coin, 'BUY', estUsd);
+  const exactUsd = (coinQty * impact.executionPrice) / Math.max(0.01, 1 - feeRate);
+
+  // If within 1 cent of available cash (e.g. from MAX Qty button), snap cleanly to available cash
+  const maxQuote = calculateMaxBuyQuote(state, coin, 1);
+  if (Math.abs(coinQty - maxQuote.coinAmount) <= 1e-8 || (exactUsd > state.cash && exactUsd - state.cash <= 0.02)) {
+    return {
+      usdToSpend: maxQuote.usdToSpend,
+      fee: maxQuote.fee,
+      slippagePct: maxQuote.slippagePct,
+      executionPrice: maxQuote.executionPrice,
+    };
+  }
+
+  const usdToSpend = roundUsd(exactUsd);
+  return {
+    usdToSpend,
+    fee: usdToSpend * feeRate,
+    slippagePct: impact.slippagePct,
+    executionPrice: impact.executionPrice,
+  };
+}
+
+/**
+ * Authoritative maximum-sell calculation using exact wallet holdings without rounding upward.
+ */
+export function calculateMaxSellQuote(
+  state: GameState,
+  coin: CryptoId,
+  fraction = 1,
+): MaxSellQuote {
+  const held = Math.max(0, Number.isFinite(state.wallets[coin]) ? state.wallets[coin] : 0);
+  const clampedFraction = Math.max(0, Math.min(1, fraction));
+  const coinAmount = clampedFraction >= 1 ? held : floorToDecimals(held * clampedFraction, COIN_DECIMALS);
+
+  if (coinAmount <= 0) {
+    const spot = state.market[coin]?.currentPrice ?? 0;
+    return { coinAmount: 0, grossUsd: 0, fee: 0, slippagePct: 0, executionPrice: spot, netUsd: 0 };
+  }
+
+  const spot = state.market[coin].currentPrice;
+  const { slippagePct, executionPrice } = estimateTradeImpact(state, coin, 'SELL', coinAmount * spot);
+  const grossUsd = coinAmount * executionPrice;
+  const fee = grossUsd * MARKET_CONFIG.transactionFeeRate;
+  const netUsd = Math.max(0, grossUsd - fee);
+
+  return {
+    coinAmount,
+    grossUsd,
+    fee,
+    slippagePct,
+    executionPrice,
+    netUsd,
+  };
+}
 
 interface MarketEventTemplate {
   title: string;
@@ -354,12 +502,23 @@ export function buyCrypto(
   state: GameState,
   coin: CryptoId,
   usdAmount: number,
-): { ok: boolean; error?: string; slippagePct?: number } {
+  idempotencyKey?: string,
+): { ok: boolean; error?: string; slippagePct?: number; coinAmount?: number; totalCash?: number } {
   if (!Number.isFinite(usdAmount) || usdAmount <= 0) {
     return { ok: false, error: 'Enter a valid USD amount.' };
   }
-  if (state.cash < usdAmount) {
+  const safeCash = Math.max(0, Number.isFinite(state.cash) ? state.cash : 0);
+  // Allow only tiny IEEE-754 representation epsilon (1e-9), never actual overdraft
+  if (usdAmount > safeCash + 1e-9) {
     return { ok: false, error: 'Insufficient cash.' };
+  }
+  if (!registerTradeIdempotency(state, idempotencyKey)) {
+    return { ok: false, error: 'Duplicate trade request ignored.' };
+  }
+
+  const actualUsd = Math.min(safeCash, usdAmount);
+  if (actualUsd <= 0) {
+    return { ok: false, error: 'Enter a valid USD amount.' };
   }
 
   const def = CRYPTO_MAP[coin];
@@ -368,26 +527,26 @@ export function buyCrypto(
     state,
     coin,
     'BUY',
-    usdAmount,
+    actualUsd,
   );
 
-  const fee = usdAmount * MARKET_CONFIG.transactionFeeRate;
-  const netUsd = Math.max(0, usdAmount - fee);
+  const fee = actualUsd * MARKET_CONFIG.transactionFeeRate;
+  const netUsd = Math.max(0, actualUsd - fee);
   const coinAmount = netUsd / executionPrice;
 
-  state.cash = Math.max(0, state.cash - usdAmount);
-  state.wallets[coin] += coinAmount;
+  state.cash = Math.max(0, Number((safeCash - actualUsd).toFixed(8)));
+  state.wallets[coin] = Math.max(0, (state.wallets[coin] ?? 0) + coinAmount);
   state.stats.totalTrades += 1;
 
   // Update portfolio cost basis
   const position = state.portfolio[coin];
-  position.costBasisUsd += usdAmount;
+  position.costBasisUsd += actualUsd;
   position.avgEntryPrice =
     state.wallets[coin] > 0 ? position.costBasisUsd / state.wallets[coin] : 0;
 
   // Apply market impact
-  marketState.netOrderFlow += usdAmount;
-  marketState.volume24h += usdAmount;
+  marketState.netOrderFlow += actualUsd;
+  marketState.volume24h += actualUsd;
   const impactedPrice = Math.min(
     def.maxPrice,
     Math.max(def.minPrice, marketState.currentPrice * Math.exp(slippagePct * 0.35)),
@@ -407,7 +566,7 @@ export function buyCrypto(
     pricePerCoin: executionPrice,
     fee,
     slippagePct,
-    totalCash: usdAmount,
+    totalCash: actualUsd,
   };
   state.transactions.unshift(tx);
   if (state.transactions.length > MAX_TRANSACTIONS) {
@@ -415,7 +574,7 @@ export function buyCrypto(
   }
 
   eventBus.emit('sound:play', { key: 'buy' });
-  return { ok: true, slippagePct };
+  return { ok: true, slippagePct, coinAmount, totalCash: actualUsd };
 }
 
 /**
@@ -426,18 +585,28 @@ export function sellCrypto(
   state: GameState,
   coin: CryptoId,
   coinAmount: number,
-): { ok: boolean; error?: string; realizedPnl?: number; slippagePct?: number } {
+  idempotencyKey?: string,
+): { ok: boolean; error?: string; realizedPnl?: number; slippagePct?: number; netUsd?: number } {
   if (!Number.isFinite(coinAmount) || coinAmount <= 0) {
     return { ok: false, error: 'Enter a valid coin amount.' };
   }
-  const heldBefore = state.wallets[coin];
-  if (heldBefore < coinAmount) {
+  const heldBefore = Math.max(0, Number.isFinite(state.wallets[coin]) ? state.wallets[coin] : 0);
+  // Allow only tiny IEEE-754 representation epsilon (1e-10) so exact-balance sells never fail
+  if (coinAmount > heldBefore + 1e-10) {
+    return { ok: false, error: `Insufficient ${coin} balance.` };
+  }
+  if (!registerTradeIdempotency(state, idempotencyKey)) {
+    return { ok: false, error: 'Duplicate trade request ignored.' };
+  }
+
+  const actualSellAmount = Math.min(heldBefore, coinAmount);
+  if (actualSellAmount <= 0) {
     return { ok: false, error: `Insufficient ${coin} balance.` };
   }
 
   const def = CRYPTO_MAP[coin];
   const marketState = state.market[coin];
-  const estGross = coinAmount * marketState.currentPrice;
+  const estGross = actualSellAmount * marketState.currentPrice;
   const { slippagePct, executionPrice } = estimateTradeImpact(
     state,
     coin,
@@ -445,27 +614,30 @@ export function sellCrypto(
     estGross,
   );
 
-  const grossUsd = coinAmount * executionPrice;
+  const grossUsd = actualSellAmount * executionPrice;
   const fee = grossUsd * MARKET_CONFIG.transactionFeeRate;
   const netUsd = Math.max(0, grossUsd - fee);
 
   // Realized PnL calculation
   const position = state.portfolio[coin];
-  const sellFraction = heldBefore > 0 ? Math.min(1, coinAmount / heldBefore) : 0;
+  const sellFraction = heldBefore > 0 ? Math.min(1, actualSellAmount / heldBefore) : 0;
   const soldCostBasis = position.costBasisUsd * sellFraction;
   const realizedPnl = netUsd - soldCostBasis;
 
-  position.costBasisUsd = Math.max(0, position.costBasisUsd - soldCostBasis);
+  const remaining = heldBefore - actualSellAmount;
+  const isFullSell = remaining <= 1e-12;
+
+  position.costBasisUsd = isFullSell ? 0 : Math.max(0, position.costBasisUsd - soldCostBasis);
   position.realizedPnlUsd += realizedPnl;
 
-  state.wallets[coin] = Math.max(0, heldBefore - coinAmount);
+  state.wallets[coin] = isFullSell ? 0 : Math.max(0, remaining);
   position.avgEntryPrice =
-    state.wallets[coin] > 1e-9
+    state.wallets[coin] > 1e-10
       ? position.costBasisUsd / state.wallets[coin]
       : 0;
 
-  state.cash += netUsd;
-  state.stats.totalCoinsSold[coin] += coinAmount;
+  state.cash = Number((state.cash + netUsd).toFixed(8));
+  state.stats.totalCoinsSold[coin] += actualSellAmount;
   state.stats.totalMoneyEarned += netUsd;
   state.stats.currentDayRevenue += netUsd;
   if (state.stats.currentDayRevenue > state.stats.highestDailyRevenue) {
@@ -494,7 +666,7 @@ export function sellCrypto(
     dateLabel: formatDateLabel(state.time),
     type: 'SELL',
     coin,
-    amount: coinAmount,
+    amount: actualSellAmount,
     pricePerCoin: executionPrice,
     fee,
     slippagePct,
@@ -507,7 +679,7 @@ export function sellCrypto(
   }
 
   eventBus.emit('sound:play', { key: 'sell' });
-  return { ok: true, realizedPnl, slippagePct };
+  return { ok: true, realizedPnl, slippagePct, netUsd };
 }
 
 export interface CoinPnlInfo {
@@ -585,6 +757,15 @@ export function getPortfolioPnlSummary(state: GameState): {
 export function getTotalBusinessValue(state: GameState): number {
   let total = state.cash + getPortfolioValue(state);
 
+  // Include trader allocated cash & positions
+  for (const trader of Object.values(state.traders ?? {})) {
+    total += trader.allocatedCash ?? 0;
+    for (const [coin, pos] of Object.entries(trader.positions ?? {})) {
+      const price = state.market[coin as CryptoId]?.currentPrice ?? 0;
+      total += (pos?.amount ?? 0) * price;
+    }
+  }
+
   for (const machine of Object.values(state.machinesById)) {
     const def = MACHINE_MAP[machine.definitionId];
     if (def) {
@@ -604,8 +785,59 @@ export function getTotalBusinessValue(state: GameState): number {
     const def = DECORATION_MAP[deco.definitionId];
     if (def) total += def.price * 0.6;
   }
+  for (const ws of state.inventory.workstations ?? []) {
+    const def = WORKSTATION_MAP[ws.definitionId];
+    if (def) total += def.price * 0.6;
+  }
+  for (const pwr of state.inventory.yardPower ?? []) {
+    const def = POWER_EQUIPMENT_MAP[pwr.definitionId];
+    if (def) total += def.price * 0.6;
+  }
+
+  for (const veh of state.vehicles ?? []) {
+    const def = VEHICLE_MAP[veh.definitionId];
+    if (def) total += def.price * 0.7;
+  }
+
+  const seenFloors = new Set<string>();
+  const allProperties = state.properties ?? [];
+  for (const prop of allProperties) {
+    const propDef = PROPERTY_MAP[prop.definitionId];
+    if (propDef) total += propDef.price;
+    for (const yObj of prop.yard?.objects ?? []) {
+      const pDef = POWER_EQUIPMENT_MAP[yObj.definitionId];
+      if (pDef) total += pDef.price * (0.4 + 0.3 * (yObj.condition / 100));
+      const dDef = DECORATION_MAP[yObj.definitionId];
+      if (dDef) total += dDef.price * 0.6;
+    }
+    for (const floor of prop.floors) {
+      seenFloors.add(floor.instanceId);
+      const floorDef = FLOOR_MAP[floor.definitionId];
+      if (floorDef) total += floorDef.price;
+      for (const upgradeId of floor.upgrades) {
+        const upg = ROOM_UPGRADE_MAP[upgradeId];
+        if (upg) total += upg.price * 0.7;
+      }
+      for (const obj of floor.objects) {
+        if (obj.category === 'rack') {
+          const def = RACK_MAP[obj.definitionId];
+          if (def) total += def.price * 0.6;
+        } else if (obj.category === 'cooling') {
+          const def = COOLING_MAP[obj.definitionId];
+          if (def) total += def.price * 0.6;
+        } else if (obj.category === 'workstation') {
+          const def = WORKSTATION_MAP[obj.definitionId];
+          if (def) total += def.price * 0.6;
+        } else {
+          const def = DECORATION_MAP[obj.definitionId];
+          if (def) total += def.price * 0.6;
+        }
+      }
+    }
+  }
 
   for (const floor of state.floors) {
+    if (seenFloors.has(floor.instanceId)) continue;
     const floorDef = FLOOR_MAP[floor.definitionId];
     if (floorDef) total += floorDef.price;
 
@@ -621,7 +853,10 @@ export function getTotalBusinessValue(state: GameState): number {
       } else if (obj.category === 'cooling') {
         const def = COOLING_MAP[obj.definitionId];
         if (def) total += def.price * 0.6;
-      } else if (obj.category === 'decoration') {
+      } else if (obj.category === 'workstation') {
+        const def = WORKSTATION_MAP[obj.definitionId];
+        if (def) total += def.price * 0.6;
+      } else if (obj.category === 'decoration' || obj.category === 'wall_decor') {
         const def = DECORATION_MAP[obj.definitionId];
         if (def) total += def.price * 0.6;
       }

@@ -2,12 +2,18 @@ import {
   DEFAULT_SAVE_SLOT,
   databaseService,
   type DatabaseStatus,
+  type SaveSlotSummary,
 } from '../database';
 import { validateAndMigrateState } from '../game/GameState';
 import type { GameState } from '../types/game';
 
 export const SAVE_STORAGE_KEY = 'hashroom_save_v1';
+export const ACTIVE_SLOT_STORAGE_KEY = 'hashroom_active_slot';
+export const SAVE_SLOT_IDS = ['slot_1', 'slot_2', 'slot_3', 'slot_4', 'slot_5'] as const;
+export type SaveSlotId = (typeof SAVE_SLOT_IDS)[number] | typeof DEFAULT_SAVE_SLOT;
 
+let activeSlotId: string = DEFAULT_SAVE_SLOT;
+let activeSlotLabels = new Map<string, string>();
 let pendingSaveChain: Promise<void> = Promise.resolve();
 let initPromise: Promise<DatabaseStatus> | null = null;
 
@@ -22,21 +28,48 @@ function getStorage(): Storage | null {
   return null;
 }
 
-function writeLegacyMirror(state: GameState): void {
+function getSlotStorageKey(slotId: string): string {
+  return slotId === DEFAULT_SAVE_SLOT ? SAVE_STORAGE_KEY : `hashroom_save_${slotId}`;
+}
+
+export function getActiveSaveSlotId(): string {
   const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore quota or storage errors; SQLite is primary
+  if (storage) {
+    const stored = storage.getItem(ACTIVE_SLOT_STORAGE_KEY);
+    if (stored && (SAVE_SLOT_IDS.includes(stored as (typeof SAVE_SLOT_IDS)[number]) || stored === DEFAULT_SAVE_SLOT)) {
+      activeSlotId = stored;
+    }
+  }
+  return activeSlotId;
+}
+
+export function setActiveSaveSlotId(slotId: string): void {
+  activeSlotId = slotId;
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.setItem(ACTIVE_SLOT_STORAGE_KEY, slotId);
+    } catch {
+      // ignore
+    }
   }
 }
 
-function readLegacyMirror(): GameState | null {
+function writeSlotMirror(state: GameState, slotId: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(getSlotStorageKey(slotId), JSON.stringify(state));
+  } catch {
+    // Ignore quota errors; SQLite is primary
+  }
+}
+
+function readSlotMirror(slotId: string): GameState | null {
   const storage = getStorage();
   if (!storage) return null;
   try {
-    const raw = storage.getItem(SAVE_STORAGE_KEY);
+    const raw = storage.getItem(getSlotStorageKey(slotId));
     if (!raw) return null;
     return parseAndMigrateSavePayload(raw);
   } catch {
@@ -44,13 +77,13 @@ function readLegacyMirror(): GameState | null {
   }
 }
 
-function deleteLegacyMirror(): void {
+function deleteSlotMirror(slotId: string): void {
   const storage = getStorage();
   if (!storage) return;
   try {
-    storage.removeItem(SAVE_STORAGE_KEY);
+    storage.removeItem(getSlotStorageKey(slotId));
   } catch {
-    // Ignore storage errors
+    // ignore
   }
 }
 
@@ -74,11 +107,10 @@ function parseAndMigrateSavePayload(json: string): GameState | null {
 }
 
 /**
- * Initializes the SQLite DatabaseService and migrates any legacy localStorage
- * save into SQLite if the SQLite store is empty.
+ * Initializes SQLite DatabaseService and migrates any legacy save into slot_1/default.
  */
 export async function initSaveSystem(
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<DatabaseStatus> {
   if (initPromise) return initPromise;
 
@@ -87,14 +119,25 @@ export async function initSaveSystem(
     const hasSqliteSave = await databaseService.hasSavedGame(slotId);
 
     if (!hasSqliteSave) {
-      const legacy = readLegacyMirror();
+      const legacy = readSlotMirror(slotId) ?? (slotId === 'slot_1' ? readSlotMirror(DEFAULT_SAVE_SLOT) : null);
       if (legacy) {
-        await databaseService.saveGameState(legacy, slotId);
+        await databaseService.saveGameState(legacy, slotId, {
+          label: activeSlotLabels.get(slotId) ?? 'Slot 1',
+        });
       }
     } else {
       const loaded = await databaseService.loadGameState(slotId);
       if (loaded) {
-        writeLegacyMirror(loaded);
+        writeSlotMirror(loaded, slotId);
+      }
+    }
+
+    // Also hydrate cache for any existing numbered slots
+    for (const sid of SAVE_SLOT_IDS) {
+      const exists = await databaseService.hasSavedGame(sid);
+      if (exists) {
+        const s = await databaseService.loadGameState(sid);
+        if (s) writeSlotMirror(s, sid);
       }
     }
 
@@ -106,180 +149,180 @@ export async function initSaveSystem(
   return initPromise;
 }
 
-/**
- * Returns the current DatabaseService status.
- */
 export function getDatabaseStatus(): DatabaseStatus {
   return databaseService.getStatus();
 }
 
 /**
- * Saves the GameState to SQLite (via DatabaseService) asynchronously without
- * blocking the simulation loop, while keeping the synchronous cache up to date.
+ * Saves GameState into the active save slot (never overwriting other slots).
  */
-export function saveGame(state: GameState): boolean {
-  databaseService.setCachedState(state);
-  writeLegacyMirror(state);
+export function saveGame(state: GameState, slotId = getActiveSaveSlotId(), label?: string): boolean {
+  if (label) {
+    activeSlotLabels.set(slotId, label);
+  }
+  const slotLabel = activeSlotLabels.get(slotId);
+  databaseService.setCachedState(state, slotId);
+  writeSlotMirror(state, slotId);
 
-  const snapshot = state;
+  const snapshot = structuredClone(state);
   pendingSaveChain = pendingSaveChain
-    .then(() => databaseService.saveGameState(snapshot, DEFAULT_SAVE_SLOT))
+    .then(() =>
+      databaseService.saveGameState(
+        snapshot,
+        slotId,
+        slotLabel ? { label: slotLabel } : undefined,
+      ),
+    )
     .catch(() => {
-      // Keep simulation non-blocking even if background DB write fails
+      // Keep simulation non-blocking
     });
 
   return true;
 }
 
-/**
- * Awaits full persistence of the GameState in SQLite.
- */
 export async function saveGameAsync(
   state: GameState,
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
+  label?: string,
 ): Promise<boolean> {
   try {
     await pendingSaveChain;
-    await databaseService.saveGameState(state, slotId);
-    if (slotId === DEFAULT_SAVE_SLOT) {
-      writeLegacyMirror(state);
-    }
+    if (label) activeSlotLabels.set(slotId, label);
+    const resolvedLabel = activeSlotLabels.get(slotId);
+    await databaseService.saveGameState(
+      state,
+      slotId,
+      resolvedLabel ? { label: resolvedLabel } : undefined,
+    );
+    writeSlotMirror(state, slotId);
     return true;
   } catch {
     return false;
   }
 }
 
-/**
- * Loads the saved GameState synchronously from the SQLite-backed cache,
- * falling back to legacy storage if SQLite has not finished hydrating yet.
- */
-export function loadGame(): GameState | null {
-  const cached = databaseService.getCachedState();
+export function loadGame(slotId = getActiveSaveSlotId()): GameState | null {
+  const cached = databaseService.getCachedState(slotId);
   if (cached) {
     return validateAndMigrateState(cached);
   }
-  const legacy = readLegacyMirror();
-  if (legacy) {
-    databaseService.setCachedState(legacy);
+  const mirror = readSlotMirror(slotId);
+  if (mirror) {
+    databaseService.setCachedState(mirror, slotId);
   }
-  return legacy;
+  return mirror;
 }
 
-/**
- * Loads and validates a saved GameState directly from SQLite.
- */
 export async function loadGameAsync(
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<GameState | null> {
   await pendingSaveChain;
   const loaded = await databaseService.loadGameState(slotId);
-  if (loaded) return loaded;
-  if (slotId === DEFAULT_SAVE_SLOT) {
-    const legacy = readLegacyMirror();
-    if (legacy) {
-      await databaseService.saveGameState(legacy, slotId);
-      return legacy;
-    }
+  if (loaded) {
+    writeSlotMirror(loaded, slotId);
+    return loaded;
+  }
+  const mirror = readSlotMirror(slotId);
+  if (mirror) {
+    await databaseService.saveGameState(mirror, slotId);
+    return mirror;
   }
   return null;
 }
 
-/**
- * Checks whether a saved game exists in SQLite (or legacy mirror before init).
- */
-export function hasSavedGame(): boolean {
-  if (databaseService.hasCachedSave()) return true;
+export function hasSavedGame(slotId = getActiveSaveSlotId()): boolean {
+  if (databaseService.getCachedState(slotId)) return true;
   const storage = getStorage();
   if (!storage) return false;
   try {
+    if (storage.getItem(getSlotStorageKey(slotId)) !== null) return true;
+    for (const sid of SAVE_SLOT_IDS) {
+      if (storage.getItem(getSlotStorageKey(sid)) !== null) return true;
+    }
     return storage.getItem(SAVE_STORAGE_KEY) !== null;
   } catch {
     return false;
   }
 }
 
-/**
- * Checks asynchronously whether a saved game exists in SQLite.
- */
 export async function hasSavedGameAsync(
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<boolean> {
   await pendingSaveChain;
   return databaseService.hasSavedGame(slotId);
 }
 
-/**
- * Deletes the saved game from SQLite and legacy storage.
- */
-export function deleteSave(): void {
-  databaseService.setCachedState(null);
-  deleteLegacyMirror();
+export async function listSaveSlotsAsync(): Promise<SaveSlotSummary[]> {
+  await pendingSaveChain;
+  const slots = await databaseService.listSaveSlots(false);
+  for (const s of slots) {
+    activeSlotLabels.set(s.slotId, s.label);
+  }
+  return slots;
+}
+
+export async function renameSaveSlotAsync(slotId: string, newLabel: string): Promise<boolean> {
+  await pendingSaveChain;
+  const trimmed = newLabel.trim();
+  if (!trimmed) return false;
+  activeSlotLabels.set(slotId, trimmed);
+  return databaseService.renameSaveSlot(slotId, trimmed);
+}
+
+export function deleteSave(slotId = getActiveSaveSlotId()): void {
+  databaseService.setCachedState(null, slotId);
+  deleteSlotMirror(slotId);
   pendingSaveChain = pendingSaveChain
-    .then(() => databaseService.deleteSave(DEFAULT_SAVE_SLOT))
+    .then(() => databaseService.deleteSave(slotId))
     .catch(() => {
       // Ignore delete errors
     });
 }
 
-/**
- * Deletes the saved game asynchronously from SQLite.
- */
 export async function deleteSaveAsync(
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<void> {
   await pendingSaveChain;
+  databaseService.setCachedState(null, slotId);
+  deleteSlotMirror(slotId);
   await databaseService.deleteSave(slotId);
-  if (slotId === DEFAULT_SAVE_SLOT) {
-    deleteLegacyMirror();
-  }
 }
 
-/**
- * Exports a GameState as a formatted JSON string.
- */
 export function exportSaveJson(state: GameState): string {
   return JSON.stringify(state, null, 2);
 }
 
-/**
- * Exports a full SQLite save envelope (including casino history) as JSON.
- */
 export async function exportSaveJsonAsync(
   state?: GameState,
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<string> {
   await pendingSaveChain;
   return databaseService.exportSaveJson(state, slotId);
 }
 
-/**
- * Parses, validates, and persists a JSON save string (raw GameState or SQLite export envelope).
- */
-export function importSaveJson(json: string): GameState | null {
+export function importSaveJson(json: string, slotId = getActiveSaveSlotId()): GameState | null {
   const migrated = parseAndMigrateSavePayload(json);
   if (!migrated) return null;
-  saveGame(migrated);
+  saveGame(migrated, slotId);
   return migrated;
 }
 
-/**
- * Parses, validates, and persists a JSON save string directly into SQLite.
- */
 export async function importSaveJsonAsync(
   json: string,
-  slotId = DEFAULT_SAVE_SLOT,
+  slotId = getActiveSaveSlotId(),
 ): Promise<GameState | null> {
   await pendingSaveChain;
   const migrated = await databaseService.importSaveJson(json, slotId);
-  if (migrated && slotId === DEFAULT_SAVE_SLOT) {
-    writeLegacyMirror(migrated);
+  if (migrated) {
+    writeSlotMirror(migrated, slotId);
   }
   return migrated;
 }
 
-// Eagerly initialize SQLite in browser environments so the cache is warm
-// before MainMenu / GameController checks hasSavedGame() or loadGame().
 if (typeof window !== 'undefined') {
-  void initSaveSystem();
+  const current = getActiveSaveSlotId();
+  if (current === DEFAULT_SAVE_SLOT) {
+    setActiveSaveSlotId('slot_1');
+  }
+  void initSaveSystem(getActiveSaveSlotId());
 }

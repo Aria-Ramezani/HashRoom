@@ -2,6 +2,7 @@ import { ACHIEVEMENTS } from '../data/achievements';
 import { CRYPTOCURRENCIES } from '../data/cryptocurrencies';
 import { FOOD_MAP } from '../data/foods';
 import { eventBus } from '../game/EventBus';
+import { t } from '../i18n';
 import { consumeFood } from '../systems/HungerSystem';
 import { pushNotification } from '../systems/NotificationSystem';
 import type { GameState } from '../types/game';
@@ -50,8 +51,8 @@ export class SurvivalPanel {
       const def = FOOD_MAP[foodId];
       pushNotification(
         state,
-        'Refreshed!',
-        `Ate ${def?.name ?? 'food'} (+${def?.hungerRestore ?? 0} Hunger).`,
+        t('survival.ateTitle'),
+        t('survival.ateMsg', { name: def?.name ?? 'food', restore: def?.hungerRestore ?? 0 }),
         'success',
       );
       eventBus.emit('state:changed', state);
@@ -69,24 +70,24 @@ export class SurvivalPanel {
     const health = Math.max(0, Math.min(100, Math.round(state.health)));
     const hungerStatus =
       hunger <= 0
-        ? 'STARVING! Health is dropping!'
+        ? t('survival.starving')
         : hunger <= 25
-          ? 'Very Hungry — Eat soon!'
+          ? t('survival.veryHungry')
           : hunger >= 70
-            ? 'Well Fed (Health regenerating)'
-            : 'Satisfied';
+            ? t('survival.wellFed')
+            : t('survival.satisfied');
 
     const healthStatus =
       health <= 25
-        ? 'Critical Condition!'
+        ? t('survival.critical')
         : health <= 60
-          ? 'Fatigued'
-          : 'Healthy';
+          ? t('survival.fatigued')
+          : t('survival.healthy');
 
     const foodEntries = Object.entries(state.inventory.foods).filter(([, qty]) => qty > 0);
     const foodHtml =
       foodEntries.length === 0
-        ? '<p class="item-desc">No food in inventory. Buy food in the Shop -> Food & Supplies.</p>'
+        ? `<p class="item-desc">${t('survival.noFood')}</p>`
         : `<div style="display:flex; flex-wrap:wrap; gap:8px;">
             ${foodEntries
               .map(([foodId, qty]) => {
@@ -95,7 +96,7 @@ export class SurvivalPanel {
                 return `
                   <button class="btn btn-success btn-sm" data-eat-id="${def.id}" style="gap:8px;">
                     <span style="width:18px; height:18px; display:inline-flex;">${createSpriteImg(def.spriteKey, def.name)}</span>
-                    <span>Eat ${escapeHtml(def.name)} (${qty})</span>
+                    <span>${escapeHtml(t('survival.eatBtn', { name: def.name, qty }))}</span>
                     <span class="badge badge-cyan">+${def.hungerRestore}</span>
                   </button>
                 `;
@@ -111,7 +112,7 @@ export class SurvivalPanel {
         <div class="pixel-card item-card" style="opacity:${unlocked ? '1' : '0.6'}; border-color:${unlocked ? 'var(--accent-amber)' : 'var(--border-pixel)'};">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <span class="item-title">${unlocked ? '🏆' : '🔒'} ${escapeHtml(ach.name)}</span>
-            <span class="badge ${unlocked ? 'badge-green' : 'badge-amber'}">${unlocked ? 'Unlocked' : `+${formatUsd(ach.rewardCash, 0)}`}</span>
+            <span class="badge ${unlocked ? 'badge-green' : 'badge-amber'}">${unlocked ? t('survival.unlocked') : `+${formatUsd(ach.rewardCash, 0)}`}</span>
           </div>
           <p class="item-desc">${escapeHtml(ach.description)}</p>
         </div>
@@ -122,7 +123,7 @@ export class SurvivalPanel {
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px;">
         <div class="pixel-card item-card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span class="item-title">🍖 Hunger</span>
+            <span class="item-title">🍖 ${t('survival.hunger')}</span>
             <span class="font-retro" style="font-size:22px;">${hunger}%</span>
           </div>
           <div class="progress-track" style="height:14px;">
@@ -133,7 +134,7 @@ export class SurvivalPanel {
 
         <div class="pixel-card item-card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span class="item-title">❤ Health</span>
+            <span class="item-title">❤ ${t('survival.health')}</span>
             <span class="font-retro" style="font-size:22px;">${health}%</span>
           </div>
           <div class="progress-track" style="height:14px;">
@@ -144,58 +145,58 @@ export class SurvivalPanel {
       </div>
 
       <div class="pixel-card item-card">
-        <span class="item-title">Quick Eat Supplies</span>
+        <span class="item-title">${t('survival.quickEat')}</span>
         ${foodHtml}
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">Career Statistics</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('survival.careerStats')}</strong>
         <div class="grid-summary">
           <div class="summary-card">
-            <div class="summary-label">Total Mined</div>
+            <div class="summary-label">${t('survival.totalMined')}</div>
             <div class="summary-value" style="font-size:13px; line-height:1.35;">
               ${CRYPTOCURRENCIES.map((c) => `${c.symbol} ${formatNumber(stats.totalCoinsMined[c.id] ?? 0, 2)}`).join(' • ')}
             </div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Total Sold</div>
+            <div class="summary-label">${t('survival.totalSold')}</div>
             <div class="summary-value" style="font-size:13px; line-height:1.35;">
               ${CRYPTOCURRENCIES.map((c) => `${c.symbol} ${formatNumber(stats.totalCoinsSold[c.id] ?? 0, 2)}`).join(' • ')}
             </div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Total Trades</div>
+            <div class="summary-label">${t('survival.totalTrades')}</div>
             <div class="summary-value">${stats.totalTrades}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Money Earned</div>
+            <div class="summary-label">${t('survival.moneyEarned')}</div>
             <div class="summary-value" style="color:var(--accent-green);">${formatUsd(stats.totalMoneyEarned)}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Electricity Paid</div>
+            <div class="summary-label">${t('survival.electricityPaid')}</div>
             <div class="summary-value" style="color:var(--accent-amber);">${formatUsd(stats.totalElectricityPaid)}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Highest Daily Rev</div>
+            <div class="summary-label">${t('survival.highestDailyRev')}</div>
             <div class="summary-value">${formatUsd(stats.highestDailyRevenue)}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Machines Bought</div>
+            <div class="summary-label">${t('survival.machinesBought')}</div>
             <div class="summary-value">${stats.totalMachinesPurchased}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Rooms Owned</div>
+            <div class="summary-label">${t('survival.roomsOwned')}</div>
             <div class="summary-value">${state.floors.length}</div>
           </div>
           <div class="summary-card">
-            <div class="summary-label">Time Played</div>
+            <div class="summary-label">${t('survival.timePlayed')}</div>
             <div class="summary-value">${formatPlayTime(stats.totalRealSecondsPlayed)}</div>
           </div>
         </div>
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">Achievements (${state.achievementsUnlocked.length} / ${ACHIEVEMENTS.length})</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('survival.achievementsTitle', { unlocked: state.achievementsUnlocked.length, total: ACHIEVEMENTS.length })}</strong>
         <div class="grid-cards">${achievementsHtml}</div>
       </div>
     `;

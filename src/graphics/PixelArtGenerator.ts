@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { registerIsometricTextures } from './IsometricSprites';
+import { ISO_CANVAS_CACHE, registerIsometricTextures } from './IsometricSprites';
 
 type Palette = Record<string, string>;
 
@@ -1159,7 +1159,10 @@ export function getSpriteDataUrl(key: string): string {
   const cachedUrl = dataUrlCache.get(key);
   if (cachedUrl) return cachedUrl;
 
-  const canvas = getOrCreateCanvas(key);
+  const canvas =
+    getOrCreateCanvas(key) ??
+    ISO_CANVAS_CACHE.get(`iso_${key}`) ??
+    ISO_CANVAS_CACHE.get(key);
   if (!canvas) return '';
 
   const url = canvas.toDataURL('image/png');

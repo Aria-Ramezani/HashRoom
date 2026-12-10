@@ -5,6 +5,7 @@ import { eventBus } from '../game/EventBus';
 import type { CryptoId, GameState, MachineDefinition } from '../types/game';
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { pushNotification } from './NotificationSystem';
+import { getAllOwnedFloors } from './PropertySystem';
 import {
   getTemperatureEfficiencyMultiplier,
   getTemperatureWearMultiplier,
@@ -90,7 +91,7 @@ export function getMiningSummary(state: GameState): MiningSummary {
 
   const powerOnline = state.electricity.status === 'ONLINE';
 
-  for (const floor of state.floors) {
+  for (const floor of getAllOwnedFloors(state)) {
     for (const obj of floor.objects) {
       if (obj.category !== 'rack' || !obj.slots) continue;
 
@@ -171,7 +172,7 @@ export function tickMining(state: GameState, hoursElapsed: number): void {
 
   let powerChanged = false;
 
-  for (const floor of state.floors) {
+  for (const floor of getAllOwnedFloors(state)) {
     const tempWear = getTemperatureWearMultiplier(floor.temperature);
 
     for (const obj of floor.objects) {
@@ -224,6 +225,7 @@ export function tickMining(state: GameState, hoursElapsed: number): void {
 
         state.wallets[coin] += netCoins;
         machine.totalMined += netCoins;
+        machine.operatingHours = (machine.operatingHours ?? 0) + hoursElapsed;
         state.stats.totalCoinsMined[coin] += netCoins;
 
         // Track newly mined supply in market state (capped by maxSupply)
@@ -340,6 +342,7 @@ export function repairMachine(
 
   state.cash -= cost;
   machine.durability = maxDurability;
+  machine.repairsCount = (machine.repairsCount ?? 0) + 1;
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true, cost };
 }

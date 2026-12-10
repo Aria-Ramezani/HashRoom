@@ -1,6 +1,8 @@
 import { eventBus } from '../game/EventBus';
+import { t } from '../i18n';
 import { switchFloor } from '../systems/PropertySystem';
 import type { GameState } from '../types/game';
+import { localizeDigits } from '../utils/numberFormat';
 import { escapeHtml } from './utils';
 
 const MIN_ZOOM = 0.75;
@@ -39,7 +41,7 @@ export class CameraControls {
     const slider = this.el.querySelector<HTMLInputElement>('[data-cam-zoom-slider]');
     if (slider) {
       slider.value = String(this.currentZoom);
-      slider.title = `Zoom: ${Math.round(this.currentZoom * 100)}%`;
+      slider.title = `${Math.round(this.currentZoom * 100)}%`;
     }
   }
 
@@ -50,7 +52,7 @@ export class CameraControls {
     const slider = target as HTMLInputElement;
     const zoom = this.clampZoom(parseFloat(slider.value));
     this.currentZoom = zoom;
-    slider.title = `Zoom: ${Math.round(zoom * 100)}%`;
+    slider.title = `${Math.round(zoom * 100)}%`;
     eventBus.emit('camera:zoom-set', zoom);
   };
 
@@ -93,9 +95,23 @@ export class CameraControls {
       case 'settings':
         this.onOpenSettings?.();
         break;
+      case 'toggle-view': {
+        const state = this.stateRef;
+        if (!state) return;
+        state.viewMode = state.viewMode === 'yard' ? 'interior' : 'yard';
+        eventBus.emit('viewMode:changed', state.viewMode);
+        eventBus.emit('state:changed', state);
+        break;
+      }
       case 'floor': {
         const state = this.stateRef;
         if (!state) return;
+        if (state.viewMode === 'yard') {
+          state.viewMode = 'interior';
+          eventBus.emit('viewMode:changed', 'interior');
+          eventBus.emit('state:changed', state);
+          return;
+        }
         if (state.floors.length > 1) {
           const currentIdx = state.floors.findIndex(
             (f) => f.instanceId === state.activeFloorId,
@@ -116,18 +132,19 @@ export class CameraControls {
   private buildDom(): void {
     this.el.innerHTML = `
       <div class="cam-top-row">
-        <button class="cam-floor-pill" data-cam-action="floor" title="Click to open Floors &amp; Upgrades">
+        <button class="cam-floor-pill" data-cam-action="floor">
           <span class="led-dot led-cyan"></span>
-          <span class="cam-floor-text">F1: Starter Room</span>
+          <span class="cam-floor-text"></span>
           <span class="cam-floor-count" style="display:none"></span>
         </button>
-        <button class="cam-btn cam-btn-settings" data-cam-action="settings" title="Game Settings &amp; Saves" aria-label="Settings">
+        <button class="cam-btn" data-cam-action="toggle-view" id="cam-view-toggle" style="width:auto; padding:0 8px;"></button>
+        <button class="cam-btn cam-btn-settings" data-cam-action="settings" aria-label="Settings">
           ${SETTINGS_ICON_SVG}
         </button>
       </div>
       <div class="cam-controls-row">
         <div class="cam-zoom-group" aria-label="Zoom Controls">
-          <button class="cam-btn" data-cam-action="zoom-out" title="Zoom Out (-)">-</button>
+          <button class="cam-btn" data-cam-action="zoom-out" title="${escapeHtml(t('camera.zoomOut'))}">-</button>
           <input
             class="cam-zoom-slider"
             type="range"
@@ -136,18 +153,18 @@ export class CameraControls {
             step="0.05"
             value="${this.currentZoom}"
             data-cam-zoom-slider="true"
-            title="Zoom: ${Math.round(this.currentZoom * 100)}%"
+            title="${Math.round(this.currentZoom * 100)}%"
             aria-label="Camera Zoom"
           />
-          <button class="cam-btn" data-cam-action="zoom-in" title="Zoom In (+)">+</button>
+          <button class="cam-btn" data-cam-action="zoom-in" title="${escapeHtml(t('camera.zoomIn'))}">+</button>
         </div>
         <div class="cam-dpad" aria-label="Pan Controls">
-          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-left" title="Pan Left">&larr;</button>
-          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-up" title="Pan Up">&uarr;</button>
-          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-down" title="Pan Down">&darr;</button>
-          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-right" title="Pan Right">&rarr;</button>
+          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-left">&larr;</button>
+          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-up">&uarr;</button>
+          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-down">&darr;</button>
+          <button class="cam-btn cam-dpad-btn" data-cam-action="pan-right">&rarr;</button>
         </div>
-        <button class="cam-btn cam-btn-reset" data-cam-action="reset" title="Reset Camera View">Reset</button>
+        <button class="cam-btn cam-btn-reset" data-cam-action="reset">${escapeHtml(t('camera.reset'))}</button>
       </div>
     `;
     this.domBuilt = true;
@@ -162,36 +179,43 @@ export class CameraControls {
       this.buildDom();
     }
 
+    const lang = state.language ?? 'en';
     const floorIdx = Math.max(
       0,
       state.floors.findIndex((f) => f.instanceId === state.activeFloorId),
     );
     const activeFloor = state.floors[floorIdx] ?? state.floors[0];
-    const floorLabel = activeFloor
-      ? `F${floorIdx + 1}: ${activeFloor.name}`
-      : 'F1: Starter Room';
-    const floorTitle =
-      state.floors.length > 1
-        ? 'Click to cycle floors'
-        : 'Click to open Floors & Upgrades';
+    const floorLabel =
+      state.viewMode === 'yard'
+        ? t('camera.viewYard')
+        : activeFloor
+          ? `${localizeDigits(`F${floorIdx + 1}`, lang)}: ${activeFloor.name}`
+          : 'F1';
 
-    const floorBtn = this.el.querySelector<HTMLButtonElement>('.cam-floor-pill');
     const floorTextEl = this.el.querySelector<HTMLElement>('.cam-floor-text');
     const floorCountEl = this.el.querySelector<HTMLElement>('.cam-floor-count');
+    const viewBtn = this.el.querySelector<HTMLButtonElement>('#cam-view-toggle');
+    const resetBtn = this.el.querySelector<HTMLButtonElement>('.cam-btn-reset');
 
-    if (floorBtn) {
-      floorBtn.title = floorTitle;
-    }
     if (floorTextEl) {
-      floorTextEl.innerHTML = escapeHtml(floorLabel);
+      floorTextEl.textContent = floorLabel;
     }
     if (floorCountEl) {
-      if (state.floors.length > 1) {
+      if (state.viewMode === 'interior' && state.floors.length > 1) {
         floorCountEl.style.display = 'inline';
-        floorCountEl.textContent = `${floorIdx + 1}/${state.floors.length}`;
+        floorCountEl.textContent = localizeDigits(`${floorIdx + 1}/${state.floors.length}`, lang);
       } else {
         floorCountEl.style.display = 'none';
       }
+    }
+    if (viewBtn) {
+      viewBtn.textContent =
+        state.viewMode === 'yard' ? t('camera.viewInterior') : t('camera.viewYard');
+      viewBtn.style.borderColor =
+        state.viewMode === 'yard' ? 'var(--accent-green)' : 'var(--border-bright)';
+    }
+    if (resetBtn) {
+      resetBtn.textContent = t('camera.reset');
     }
   }
 }

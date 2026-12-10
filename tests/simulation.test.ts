@@ -347,7 +347,7 @@ describe('HASHROOM Core Simulation', () => {
       state.electricity.currentMonthKwh = 100;
       const bill = generateMonthlyBill(state, 1, 1);
 
-      const expectedFixed = CONTRACT_MAP.contract_starter.monthlyFixedFee;
+      const expectedFixed = ELECTRICITY_CONFIG.baseMonthlyUtilityFee;
       const expectedTotal = Number(
         (100 * ELECTRICITY_CONFIG.ratePerKwh + expectedFixed).toFixed(2),
       );

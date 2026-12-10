@@ -1,33 +1,37 @@
 import { getSpriteDataUrl } from '../graphics/PixelArtGenerator';
+import { t } from '../i18n';
+import {
+  formatCompactNumber,
+  formatCompactUsd,
+  formatExactUsd,
+  formatHashrate,
+  formatNumber,
+  formatUsd,
+  formatWatts,
+} from '../utils/numberFormat';
 
-export function formatUsd(amount: number, decimals = 2): string {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  const sign = safe < 0 ? '-' : '';
-  return `${sign}$${Math.abs(safe).toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  })}`;
+export {
+  formatCompactNumber,
+  formatCompactUsd,
+  formatExactUsd,
+  formatHashrate,
+  formatNumber,
+  formatUsd,
+  formatWatts,
+};
+
+export function formatUsdTooltip(
+  amount: number,
+  decimals = 2,
+  className = 'num-fixed num-fixed-md ltr-num',
+): string {
+  const clsAttr = className ? ` class="${escapeHtml(className)}"` : '';
+  return `<span${clsAttr} title="${escapeHtml(formatExactUsd(amount, decimals))}">${escapeHtml(formatUsd(amount, decimals))}</span>`;
 }
 
-export function formatNumber(value: number, decimals = 2): string {
-  const safe = Number.isFinite(value) ? value : 0;
-  return safe.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-}
-
-export function formatHashrate(hashrate: number): string {
-  const safe = Number.isFinite(hashrate) ? hashrate : 0;
-  if (safe >= 1000) {
-    return `${(safe / 1000).toFixed(2)} kH/s`;
-  }
-  return `${safe.toFixed(1)} H/s`;
-}
-
-export function formatWatts(watts: number): string {
-  const safe = Number.isFinite(watts) ? watts : 0;
-  return `${Math.round(safe).toLocaleString('en-US')}W`;
+export function ltrNumSpan(text: string, extraClass = ''): string {
+  const cls = extraClass ? `num-fixed ltr-num ${extraClass}` : 'num-fixed ltr-num';
+  return `<span class="${escapeHtml(cls)}">${escapeHtml(text)}</span>`;
 }
 
 export function escapeHtml(str: string): string {
@@ -55,6 +59,7 @@ export interface ConfirmDialogOptions {
   title: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
 }
@@ -75,9 +80,9 @@ export function showConfirmDialog(options: ConfirmDialogOptions): void {
       <div class="panel-body">
         <p class="item-desc" style="font-size:13px; color:var(--text-main);">${escapeHtml(options.message)}</p>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
-          <button class="btn" data-action="cancel">Cancel</button>
+          <button class="btn" data-action="cancel">${escapeHtml(options.cancelLabel ?? t('common.cancel'))}</button>
           <button class="btn ${options.danger ? 'btn-danger' : 'btn-primary'}" data-action="confirm">
-            ${escapeHtml(options.confirmLabel ?? 'Confirm')}
+            ${escapeHtml(options.confirmLabel ?? t('common.confirm'))}
           </button>
         </div>
       </div>

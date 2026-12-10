@@ -1,5 +1,4 @@
 import { ELECTRICITY_CONFIG } from '../data/balance';
-import { CONTRACT_MAP } from '../data/floors';
 import { eventBus } from '../game/EventBus';
 import { addDaysToDate, compareGameDates } from '../game/GameClock';
 import { generateId } from '../game/GameState';
@@ -8,8 +7,8 @@ import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem
 import { pushNotification } from './NotificationSystem';
 
 /**
- * Generates a monthly electricity bill for the previous month, resets currentMonthKwh,
- * adds the bill to state.bills, and notifies the player.
+ * Generates a monthly electricity bill for the previous month based on actual
+ * grid-imported kWh, resets monthly accumulators, adds the bill, and notifies the player.
  */
 export function generateMonthlyBill(
   state: GameState,
@@ -23,9 +22,12 @@ export function generateMonthlyBill(
     return existing;
   }
 
-  const contract = CONTRACT_MAP[state.electricity.contractId];
-  const fixedFee = contract ? contract.monthlyFixedFee : 0;
-  const kwhConsumed = Number(state.electricity.currentMonthKwh.toFixed(2));
+  const fixedFee = ELECTRICITY_CONFIG.baseMonthlyUtilityFee;
+  const importedKwh =
+    state.electricity.currentMonthGridImportKwh > 0
+      ? state.electricity.currentMonthGridImportKwh
+      : state.electricity.currentMonthKwh;
+  const kwhConsumed = Number(importedKwh.toFixed(2));
   const ratePerKwh = ELECTRICITY_CONFIG.ratePerKwh;
   const totalAmount = Number((kwhConsumed * ratePerKwh + fixedFee).toFixed(2));
 
@@ -51,12 +53,15 @@ export function generateMonthlyBill(
   };
 
   state.electricity.currentMonthKwh = 0;
+  state.electricity.currentMonthGridImportKwh = 0;
+  state.electricity.currentMonthFuelCost = 0;
+  state.electricity.currentMonthMaintenanceCost = 0;
   state.bills.unshift(bill);
 
   pushNotification(
     state,
     'Monthly Electricity Bill',
-    `Bill for Month ${prevMonth}, Year ${prevYear}: $${totalAmount.toFixed(2)} (${kwhConsumed.toFixed(1)} kWh). Due Day ${dueDate.day}, Month ${dueDate.month}.`,
+    `Bill for Month ${prevMonth}, Year ${prevYear}: $${totalAmount.toFixed(2)} (${kwhConsumed.toFixed(1)} kWh imported). Due Day ${dueDate.day}, Month ${dueDate.month}.`,
     'info',
   );
 

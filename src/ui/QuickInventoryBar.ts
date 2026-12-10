@@ -2,8 +2,11 @@ import { COOLING_MAP } from '../data/cooling';
 import { DECORATION_MAP } from '../data/decorations';
 import { FOOD_MAP } from '../data/foods';
 import { MACHINE_MAP } from '../data/machines';
+import { POWER_EQUIPMENT_MAP } from '../data/powerEquipment';
 import { RACK_MAP } from '../data/racks';
+import { WORKSTATION_MAP } from '../data/workstations';
 import { eventBus } from '../game/EventBus';
+import { t, tItem } from '../i18n';
 import { consumeFood } from '../systems/HungerSystem';
 import { pushNotification } from '../systems/NotificationSystem';
 import type { GameState, PlaceableCategory } from '../types/game';
@@ -73,7 +76,14 @@ export class QuickInventoryBar {
     if (placeBtn) {
       const instanceId = placeBtn.dataset.qinvPlace!;
       const definitionId = placeBtn.dataset.defId!;
-      const category = placeBtn.dataset.category as PlaceableCategory;
+      let category = placeBtn.dataset.category as PlaceableCategory;
+      const isYard =
+        category === 'yard_power' ||
+        category === 'yard_decor' ||
+        (category === 'decoration' && Boolean(DECORATION_MAP[definitionId]?.outdoorOnly));
+      if (isYard && category === 'decoration') category = 'yard_decor';
+      state.viewMode = isYard ? 'yard' : 'interior';
+      eventBus.emit('viewMode:changed', state.viewMode);
       this.selectedKey = placeBtn.dataset.itemKey ?? null;
       eventBus.emit('sound:play', { key: 'click' });
       eventBus.emit('placement:start', { instanceId, definitionId, category });
@@ -126,7 +136,10 @@ export class QuickInventoryBar {
     const placeableCount =
       state.inventory.racks.length +
       state.inventory.cooling.length +
-      state.inventory.decorations.length;
+      state.inventory.decorations.length +
+      (state.inventory.workstations?.length ?? 0) +
+      (state.inventory.wallDecor?.length ?? 0) +
+      (state.inventory.yardPower?.length ?? 0);
     const foodEntries = Object.entries(state.inventory.foods).filter(
       ([, qty]) => qty > 0,
     );
@@ -165,7 +178,7 @@ export class QuickInventoryBar {
     this.el.innerHTML = `
       <button class="quick-inv-tab ${hasPlaceables ? 'has-items' : ''} ${this.expanded ? 'expanded' : ''}" data-qinv-toggle="true" title="Toggle Inventory &amp; Item Selection Strip">
         <span class="led-dot ${hasPlaceables ? 'led-amber' : 'led-dim'}"></span>
-        <span>Inventory Strip (${totalCount})</span>
+        <span>${t('quickInv.strip', { count: totalCount })}</span>
         ${pageIndicator}
         <span class="quick-inv-arrow">${this.expanded ? '&#9662;' : '&#9652;'}</span>
       </button>
@@ -240,6 +253,36 @@ export class QuickInventoryBar {
     );
 
     groupPlaceables(
+      state.inventory.workstations ?? [],
+      'workstation',
+      (id) => WORKSTATION_MAP[id],
+      (id) => {
+        const d = WORKSTATION_MAP[id]!;
+        return `${d.compatibleRole} • ${d.width}x${d.height}`;
+      },
+    );
+
+    groupPlaceables(
+      state.inventory.wallDecor ?? [],
+      'wall_decor',
+      (id) => DECORATION_MAP[id],
+      (id) => {
+        const d = DECORATION_MAP[id]!;
+        return `Wall • +${d.comfortBonus}`;
+      },
+    );
+
+    groupPlaceables(
+      state.inventory.yardPower ?? [],
+      'yard_power',
+      (id) => POWER_EQUIPMENT_MAP[id],
+      (id) => {
+        const d = POWER_EQUIPMENT_MAP[id]!;
+        return `Yard • ${d.type.toUpperCase()}`;
+      },
+    );
+
+    groupPlaceables(
       state.inventory.decorations,
       'decoration',
       (id) => DECORATION_MAP[id],
@@ -270,9 +313,9 @@ export class QuickInventoryBar {
       items.push({
         key: 'machines:uninstalled',
         kind: 'machine',
-        name: `Uninstalled Rig${machinesCount > 1 ? 's' : ''}`,
-        meta: 'Click Rack to install',
-        tooltip: `${machinesCount} uninstalled ASIC rig(s) — Open Mining Management or click a Rack in the room to install.`,
+        name: machinesCount > 1 ? t('quickInv.uninstalledRigs') : t('quickInv.uninstalledRig'),
+        meta: t('quickInv.clickRack'),
+        tooltip: t('quickInv.clickRack'),
         count: machinesCount,
         spriteKey: machineDef?.spriteKey,
       });
@@ -283,7 +326,7 @@ export class QuickInventoryBar {
 
   private buildTrayHtml(items: StripItem[], totalPages: number): string {
     if (items.length === 0) {
-      return `<div class="quick-inv-empty">Inventory strip is empty. Buy racks, cooling, or food in the Shop.</div>`;
+      return `<div class="quick-inv-empty">${t('quickInv.empty')}</div>`;
     }
 
     const start = this.currentPage * ITEMS_PER_PAGE;
@@ -316,14 +359,18 @@ export class QuickInventoryBar {
 
     let actionBtn = '';
     if (item.kind === 'placeable' && item.instanceId && item.definitionId && item.category) {
+      const itemCat =
+        item.category === 'yard_power' ? 'power' : item.category === 'workstation' ? 'workstations' : item.category === 'cooling' ? 'cooling' : item.category === 'rack' ? 'racks' : 'decorations';
+      const localized = tItem(itemCat, item.definitionId, 'name', item.name);
+      item.name = localized;
       actionBtn = `
         <button class="btn btn-primary btn-xs"
           data-qinv-place="${item.instanceId}"
           data-def-id="${item.definitionId}"
           data-category="${item.category}"
           data-item-key="${escapeHtml(item.key)}"
-          title="Place ${escapeHtml(item.name)} in room">
-          Place
+          title="${escapeHtml(localized)}">
+          ${t('quickInv.place')}
         </button>
       `;
     } else if (item.kind === 'food' && item.foodId) {
@@ -331,8 +378,8 @@ export class QuickInventoryBar {
         <button class="btn btn-success btn-xs"
           data-qinv-eat="${item.foodId}"
           data-item-key="${escapeHtml(item.key)}"
-          title="Eat ${escapeHtml(item.name)}">
-          Eat
+          title="${escapeHtml(item.name)}">
+          ${t('quickInv.eat')}
         </button>
       `;
     } else if (item.kind === 'machine') {
@@ -340,8 +387,8 @@ export class QuickInventoryBar {
         <button class="btn btn-amber btn-xs"
           data-qinv-mining="true"
           data-item-key="${escapeHtml(item.key)}"
-          title="Open Mining Management">
-          Mining
+          title="${t('quickInv.mining')}">
+          ${t('quickInv.mining')}
         </button>
       `;
     }

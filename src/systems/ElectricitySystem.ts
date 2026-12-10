@@ -2,9 +2,128 @@ import { ELECTRICITY_CONFIG, TIME_CONFIG } from '../data/balance';
 import { COOLING_MAP } from '../data/cooling';
 import { CONTRACT_MAP, ROOM_UPGRADE_MAP } from '../data/floors';
 import { MACHINE_MAP } from '../data/machines';
+import { POWER_EQUIPMENT_MAP } from '../data/powerEquipment';
+import { PROPERTY_MAP } from '../data/properties';
 import { eventBus } from '../game/EventBus';
-import type { GameState } from '../types/game';
+import type { GameState, YardPlacedObject } from '../types/game';
 import { pushNotification } from './NotificationSystem';
+import { getAllOwnedFloors } from './PropertySystem';
+
+/**
+ * Returns deterministic simulated wind strength multiplier (0.25 .. 1.0) for a given game time.
+ */
+export function getSimulatedWindFactor(totalMinutes: number): number {
+  const hours = totalMinutes / 60;
+  const wave = 0.6 + 0.25 * Math.sin(hours * 0.27) + 0.15 * Math.cos(hours * 0.11);
+  return Math.max(0.25, Math.min(1.0, wave));
+}
+
+/**
+ * Returns solar irradiance multiplier (0 .. 1) based on time of day (6:00 to 19:00).
+ */
+export function getSolarIrradianceFactor(hour: number, minute: number): number {
+  const h = hour + minute / 60;
+  if (h <= ELECTRICITY_CONFIG.solarPeakStartHour || h >= ELECTRICITY_CONFIG.solarPeakEndHour) {
+    return 0;
+  }
+  const span = ELECTRICITY_CONFIG.solarPeakEndHour - ELECTRICITY_CONFIG.solarPeakStartHour;
+  return Math.max(0, Math.sin(((h - ELECTRICITY_CONFIG.solarPeakStartHour) / span) * Math.PI));
+}
+
+function getActivePropertyYardObjects(state: GameState): YardPlacedObject[] {
+  const activeProp =
+    state.properties?.find((p) => p.instanceId === state.activePropertyId) ??
+    state.properties?.[0];
+  return activeProp?.yard?.objects ?? [];
+}
+
+function getActiveUtilityWatts(state: GameState): number {
+  const activeProp =
+    state.properties?.find((p) => p.instanceId === state.activePropertyId) ??
+    state.properties?.[0];
+  if (activeProp) {
+    const propDef = PROPERTY_MAP[activeProp.definitionId];
+    return activeProp.utilityCapacityWatts || propDef?.baseUtilityWatts || ELECTRICITY_CONFIG.baseUtilityCapacityWatts;
+  }
+  return state.electricity.utilityCapacityWatts ?? ELECTRICITY_CONFIG.baseUtilityCapacityWatts;
+}
+
+export interface PowerDistributionSnapshot {
+  utilityCapacityWatts: number;
+  solarWatts: number;
+  windWatts: number;
+  dieselWatts: number;
+  yardGenerationWatts: number;
+  batteryStoredKwh: number;
+  batteryCapacityKwh: number;
+  batteryMaxDischargeWatts: number;
+  batteryMaxChargeWatts: number;
+  totalAvailableWatts: number;
+}
+
+/**
+ * Computes instantaneous generation & storage capacity from the active property's yard.
+ */
+export function computePowerDistribution(state: GameState): PowerDistributionSnapshot {
+  const utilityCapacityWatts = state.electricity.disconnectedForUnpaidBill
+    ? 0
+    : getActiveUtilityWatts(state);
+
+  const yardObjects = getActivePropertyYardObjects(state);
+  const solarFactor = getSolarIrradianceFactor(state.time.hour, state.time.minute);
+  const windFactor = getSimulatedWindFactor(state.time.totalMinutes);
+
+  let solarWatts = 0;
+  let windWatts = 0;
+  let dieselWatts = 0;
+  let batteryStoredKwh = 0;
+  let batteryCapacityKwh = 0;
+  let batteryMaxDischargeWatts = 0;
+  let batteryMaxChargeWatts = 0;
+
+  for (const obj of yardObjects) {
+    if (obj.category !== 'yard_power' || !obj.enabled) continue;
+    const def = POWER_EQUIPMENT_MAP[obj.definitionId];
+    if (!def) continue;
+    const condFactor = Math.max(0.2, Math.min(1, obj.condition / 100));
+    if (obj.condition <= 0) continue;
+
+    if (def.type === 'solar') {
+      solarWatts += def.outputWatts * solarFactor * condFactor;
+    } else if (def.type === 'wind') {
+      windWatts += def.outputWatts * windFactor * condFactor;
+    } else if (def.type === 'diesel' || def.type === 'advanced_gen') {
+      dieselWatts += def.outputWatts * condFactor;
+    } else if (def.type === 'battery') {
+      const capKwh = (def.storageKwh ?? 0) * condFactor;
+      const stored = Math.max(0, Math.min(capKwh, obj.storedKwh ?? 0));
+      batteryCapacityKwh += capKwh;
+      batteryStoredKwh += stored;
+      batteryMaxChargeWatts += def.maxChargeWatts ?? 0;
+      if (stored > 0.001) {
+        batteryMaxDischargeWatts += def.maxDischargeWatts ?? 0;
+      }
+    }
+  }
+
+  const yardGenerationWatts = Math.round(solarWatts + windWatts + dieselWatts);
+  const totalAvailableWatts = Math.round(
+    utilityCapacityWatts + yardGenerationWatts + batteryMaxDischargeWatts,
+  );
+
+  return {
+    utilityCapacityWatts: Math.round(utilityCapacityWatts),
+    solarWatts: Math.round(solarWatts),
+    windWatts: Math.round(windWatts),
+    dieselWatts: Math.round(dieselWatts),
+    yardGenerationWatts,
+    batteryStoredKwh: Number(batteryStoredKwh.toFixed(3)),
+    batteryCapacityKwh: Number(batteryCapacityKwh.toFixed(3)),
+    batteryMaxDischargeWatts: Math.round(batteryMaxDischargeWatts),
+    batteryMaxChargeWatts: Math.round(batteryMaxChargeWatts),
+    totalAvailableWatts,
+  };
+}
 
 /**
  * Sums powerWatts of all enabled machines inside placed racks across all floors
@@ -14,7 +133,7 @@ import { pushNotification } from './NotificationSystem';
 export function recalculatePowerDemand(state: GameState): number {
   let totalWatts = 0;
 
-  for (const floor of state.floors) {
+  for (const floor of getAllOwnedFloors(state)) {
     let wiringBonus = 0;
     for (const upgradeId of floor.upgrades) {
       const upgrade = ROOM_UPGRADE_MAP[upgradeId];
@@ -50,24 +169,39 @@ export function recalculatePowerDemand(state: GameState): number {
 
 /**
  * Evaluates current power status based on unpaid-bill disconnection,
- * capacity overload, and breaker state.
+ * yard generation + battery storage + utility capacity, and breaker state.
  */
 export function evaluatePowerStatus(state: GameState): void {
-  if (state.electricity.disconnectedForUnpaidBill) {
+  const dist = computePowerDistribution(state);
+  state.electricity.utilityCapacityWatts = dist.utilityCapacityWatts;
+  state.electricity.solarWatts = dist.solarWatts;
+  state.electricity.windWatts = dist.windWatts;
+  state.electricity.dieselWatts = dist.dieselWatts;
+  state.electricity.yardGenerationWatts = dist.yardGenerationWatts;
+  state.electricity.batteryStoredKwh = dist.batteryStoredKwh;
+  state.electricity.batteryCapacityKwh = dist.batteryCapacityKwh;
+  state.electricity.capacityWatts = Math.max(
+    state.electricity.disconnectedForUnpaidBill ? 0 : dist.totalAvailableWatts,
+    0,
+  );
+
+  if (state.electricity.disconnectedForUnpaidBill && dist.yardGenerationWatts + dist.batteryMaxDischargeWatts <= 0) {
     state.electricity.status = 'DISCONNECTED';
+    state.electricity.gridImportWatts = 0;
     return;
   }
 
-  if (state.electricity.currentDemandWatts > state.electricity.capacityWatts) {
+  if (state.electricity.currentDemandWatts > dist.totalAvailableWatts) {
     const wasTripped = state.electricity.breakerTripped;
     state.electricity.breakerTripped = true;
-    state.electricity.status = 'OVERLOADED';
+    state.electricity.loadSheddingActive = true;
+    state.electricity.status = state.electricity.disconnectedForUnpaidBill ? 'DISCONNECTED' : 'OVERLOADED';
 
     if (!wasTripped) {
       pushNotification(
         state,
-        'Breaker Tripped!',
-        'Power demand exceeds your contract capacity. Disable equipment or upgrade your contract, then reset the breaker.',
+        'Power Shortage / Breaker Tripped!',
+        'Demand exceeds your utility hookup + yard generation + battery discharge. Add generators in the Yard or disable equipment, then reset the breaker.',
         'danger',
       );
     }
@@ -79,11 +213,12 @@ export function evaluatePowerStatus(state: GameState): void {
     return;
   }
 
+  state.electricity.loadSheddingActive = false;
   state.electricity.status = 'ONLINE';
 }
 
 /**
- * Resets a tripped circuit breaker if demand no longer exceeds capacity.
+ * Resets a tripped circuit breaker if demand no longer exceeds available capacity.
  */
 export function resetBreaker(state: GameState): { ok: boolean; error?: string } {
   if (state.electricity.disconnectedForUnpaidBill) {
@@ -91,21 +226,24 @@ export function resetBreaker(state: GameState): { ok: boolean; error?: string } 
   }
 
   recalculatePowerDemand(state);
-  if (state.electricity.currentDemandWatts > state.electricity.capacityWatts) {
+  const dist = computePowerDistribution(state);
+  if (state.electricity.currentDemandWatts > dist.totalAvailableWatts) {
     return {
       ok: false,
-      error: 'Demand still exceeds capacity. Turn off equipment or upgrade your contract.',
+      error: 'Demand still exceeds total available capacity. Turn off equipment or install yard power generation.',
     };
   }
 
   state.electricity.breakerTripped = false;
+  state.electricity.loadSheddingActive = false;
   state.electricity.status = 'ONLINE';
   eventBus.emit('sound:play', { key: 'click' });
   return { ok: true };
 }
 
 /**
- * Upgrades the player's electricity contract, deducting the fee and updating capacity.
+ * Legacy helper retained for backward compatibility with existing tests/saves;
+ * UI no longer exposes arbitrary contract capacity upgrades.
  */
 export function upgradeContract(
   state: GameState,
@@ -115,74 +253,184 @@ export function upgradeContract(
   if (!contract) {
     return { ok: false, error: 'Invalid electricity contract.' };
   }
-
   if (state.electricity.contractId === contractId) {
     return { ok: false, error: 'You are already on this electricity contract.' };
   }
-
   if (state.cash < contract.price) {
     return { ok: false, error: 'Insufficient cash for this contract upgrade.' };
   }
 
   state.cash = Math.max(0, state.cash - contract.price);
   state.electricity.contractId = contract.id;
-  state.electricity.capacityWatts = contract.capacityWatts;
+  state.electricity.utilityCapacityWatts = contract.capacityWatts;
+  const activeProp =
+    state.properties?.find((p) => p.instanceId === state.activePropertyId) ??
+    state.properties?.[0];
+  if (activeProp) {
+    activeProp.utilityCapacityWatts = contract.capacityWatts;
+  }
 
   if (
     state.electricity.breakerTripped &&
-    state.electricity.currentDemandWatts <= state.electricity.capacityWatts
+    state.electricity.currentDemandWatts <= contract.capacityWatts
   ) {
     state.electricity.breakerTripped = false;
   }
 
   evaluatePowerStatus(state);
-  eventBus.emit('sound:play', { key: 'buy' });
-  pushNotification(
-    state,
-    'Power Contract Upgraded',
-    `Switched to ${contract.name} (${(contract.capacityWatts / 1000).toFixed(0)} kW).`,
-    'success',
-  );
-
   return { ok: true };
 }
 
 /**
- * Returns estimated daily electricity usage cost in USD at current demand.
+ * Returns estimated daily grid electricity usage cost in USD at current net grid import.
  */
 export function getEstimatedDailyCost(state: GameState): number {
   if (state.electricity.status !== 'ONLINE') {
     return 0;
   }
+  const importWatts = state.electricity.gridImportWatts ?? state.electricity.currentDemandWatts;
+  return (importWatts / 1000) * 24 * ELECTRICITY_CONFIG.ratePerKwh;
+}
+
+/**
+ * Returns estimated monthly grid electricity bill in USD (projected 30-day grid import + fixed connection fee).
+ */
+export function getEstimatedMonthlyBill(state: GameState): number {
   return (
-    (state.electricity.currentDemandWatts / 1000) *
-    24 *
-    ELECTRICITY_CONFIG.ratePerKwh
+    getEstimatedDailyCost(state) * TIME_CONFIG.daysPerMonth +
+    ELECTRICITY_CONFIG.baseMonthlyUtilityFee
   );
 }
 
 /**
- * Returns estimated monthly electricity bill in USD (projected 30-day usage + fixed fee).
- */
-export function getEstimatedMonthlyBill(state: GameState): number {
-  const contract = CONTRACT_MAP[state.electricity.contractId];
-  const fixedFee = contract ? contract.monthlyFixedFee : 0;
-  return getEstimatedDailyCost(state) * TIME_CONFIG.daysPerMonth + fixedFee;
-}
-
-/**
- * Advances electricity consumption for the elapsed hours if power is ONLINE.
+ * Advances power generation, battery charging/discharging, fuel consumption,
+ * equipment wear, and net grid import energy for the elapsed hours.
  */
 export function tickElectricity(state: GameState, hoursElapsed: number): void {
   if (!Number.isFinite(hoursElapsed) || hoursElapsed <= 0) return;
+
   recalculatePowerDemand(state);
+  const dist = computePowerDistribution(state);
   evaluatePowerStatus(state);
 
-  if (state.electricity.status === 'ONLINE') {
-    state.electricity.currentMonthKwh = Math.max(
+  const yardObjects = getActivePropertyYardObjects(state);
+  const batteries = yardObjects.filter(
+    (o) => o.category === 'yard_power' && o.enabled && POWER_EQUIPMENT_MAP[o.definitionId]?.type === 'battery',
+  );
+
+  // Wear & fuel/maintenance for active yard generation
+  for (const obj of yardObjects) {
+    if (obj.category !== 'yard_power' || !obj.enabled || obj.condition <= 0) continue;
+    const def = POWER_EQUIPMENT_MAP[obj.definitionId];
+    if (!def) continue;
+
+    obj.operatingHours += hoursElapsed;
+
+    if (def.type === 'diesel' || def.type === 'advanced_gen') {
+      const demandRatio =
+        state.electricity.status === 'ONLINE'
+          ? Math.max(0.2, Math.min(1, state.electricity.currentDemandWatts / Math.max(1, dist.yardGenerationWatts)))
+          : 0.1;
+      const fuelCost = (def.fuelCostPerHour ?? 0) * demandRatio * hoursElapsed;
+      const maintCost = (def.maintenancePerHour ?? 0) * hoursElapsed;
+      const totalGenCost = fuelCost + maintCost;
+      if (state.cash >= totalGenCost) {
+        state.cash = Math.max(0, Number((state.cash - totalGenCost).toFixed(8)));
+        state.electricity.currentMonthFuelCost += fuelCost;
+        state.electricity.currentMonthMaintenanceCost += maintCost;
+        state.electricity.totalFuelSpent += fuelCost;
+      } else {
+        // Out of cash for fuel -> shut down fuel generator
+        obj.enabled = false;
+      }
+      obj.condition = Math.max(0, obj.condition - ELECTRICITY_CONFIG.generatorWearPerHour * hoursElapsed);
+    } else if (def.type === 'solar' || def.type === 'wind') {
+      const maintCost = (def.maintenancePerHour ?? 0) * hoursElapsed;
+      if (state.cash >= maintCost) {
+        state.cash = Math.max(0, Number((state.cash - maintCost).toFixed(8)));
+        state.electricity.currentMonthMaintenanceCost += maintCost;
+      }
+      obj.condition = Math.max(0, obj.condition - ELECTRICITY_CONFIG.generatorWearPerHour * 0.4 * hoursElapsed);
+    } else if (def.type === 'battery') {
+      obj.condition = Math.max(0, obj.condition - ELECTRICITY_CONFIG.batteryWearPerHour * hoursElapsed);
+    }
+  }
+
+  if (state.electricity.status !== 'ONLINE') {
+    state.electricity.gridImportWatts = 0;
+    state.electricity.batteryChargeWatts = 0;
+    state.electricity.batteryDischargeWatts = 0;
+    return;
+  }
+
+  const demandW = state.electricity.currentDemandWatts;
+  const genW = dist.yardGenerationWatts;
+
+  if (genW >= demandW) {
+    // Excess generation charges batteries
+    const excessW = genW - demandW;
+    let remainingChargeW = Math.min(excessW, dist.batteryMaxChargeWatts);
+    let actualChargeW = 0;
+
+    for (const bat of batteries) {
+      if (remainingChargeW <= 0) break;
+      const def = POWER_EQUIPMENT_MAP[bat.definitionId];
+      if (!def) continue;
+      const condFactor = Math.max(0.2, bat.condition / 100);
+      const maxCap = (def.storageKwh ?? 0) * condFactor;
+      const currentStored = bat.storedKwh ?? 0;
+      const roomKwh = Math.max(0, maxCap - currentStored);
+      if (roomKwh <= 0) continue;
+
+      const batChargeW = Math.min(remainingChargeW, def.maxChargeWatts ?? 0);
+      const eff = def.roundTripEfficiency ?? 0.92;
+      const addedKwh = Math.min(roomKwh, (batChargeW / 1000) * hoursElapsed * eff);
+      bat.storedKwh = Number((currentStored + addedKwh).toFixed(4));
+      const usedW = (addedKwh / Math.max(1e-6, hoursElapsed * eff)) * 1000;
+      actualChargeW += usedW;
+      remainingChargeW -= usedW;
+    }
+
+    state.electricity.batteryChargeWatts = Math.round(actualChargeW);
+    state.electricity.batteryDischargeWatts = 0;
+    state.electricity.gridImportWatts = 0;
+  } else {
+    // Deficit above yard generation: discharge batteries first, then import from utility grid
+    let deficitW = demandW - genW;
+    let actualDischargeW = 0;
+
+    for (const bat of batteries) {
+      if (deficitW <= 0) break;
+      const def = POWER_EQUIPMENT_MAP[bat.definitionId];
+      if (!def) continue;
+      const currentStored = bat.storedKwh ?? 0;
+      if (currentStored <= 0) continue;
+
+      const maxBatW = Math.min(deficitW, def.maxDischargeWatts ?? 0);
+      const drawnKwh = Math.min(currentStored, (maxBatW / 1000) * hoursElapsed);
+      bat.storedKwh = Number(Math.max(0, currentStored - drawnKwh).toFixed(4));
+      const providedW = (drawnKwh / Math.max(1e-6, hoursElapsed)) * 1000;
+      actualDischargeW += providedW;
+      deficitW = Math.max(0, deficitW - providedW);
+    }
+
+    const gridImportW = Math.min(dist.utilityCapacityWatts, deficitW);
+    state.electricity.batteryChargeWatts = 0;
+    state.electricity.batteryDischargeWatts = Math.round(actualDischargeW);
+    state.electricity.gridImportWatts = Math.round(gridImportW);
+    state.electricity.currentMonthGridImportKwh = Math.max(
       0,
-      state.electricity.currentMonthKwh +
-        (state.electricity.currentDemandWatts / 1000) * hoursElapsed,
+      state.electricity.currentMonthGridImportKwh + (gridImportW / 1000) * hoursElapsed,
     );
   }
+
+  state.electricity.currentMonthKwh = Math.max(
+    0,
+    state.electricity.currentMonthKwh + (demandW / 1000) * hoursElapsed,
+  );
+
+  // Sync updated battery snapshot
+  const afterDist = computePowerDistribution(state);
+  state.electricity.batteryStoredKwh = afterDist.batteryStoredKwh;
+  state.electricity.batteryCapacityKwh = afterDist.batteryCapacityKwh;
 }

@@ -1,16 +1,27 @@
 import { MARKET_CONFIG } from '../data/balance';
 import { CRYPTOCURRENCIES, CRYPTO_MAP } from '../data/cryptocurrencies';
 import { eventBus } from '../game/EventBus';
-import { buyCrypto, getPortfolioValue, sellCrypto } from '../systems/MarketSystem';
+import { getLanguage, t } from '../i18n';
+import {
+  buyCrypto,
+  calculateBuyUsdForQty,
+  calculateMaxBuyQuote,
+  calculateMaxSellQuote,
+  estimateTradeImpact,
+  getPortfolioValue,
+  sellCrypto,
+} from '../systems/MarketSystem';
 import { pushNotification } from '../systems/NotificationSystem';
 import type { CryptoId, GameState } from '../types/game';
 import {
   createSpriteImg,
   escapeHtml,
+  formatExactUsd,
   formatNumber,
   formatUsd,
   showConfirmDialog,
 } from './utils';
+import { floorToDecimals, localizeDigits } from '../utils/numberFormat';
 
 type ChartRange = '24H' | '7D' | '30D';
 type BuyMode = 'usd' | 'qty';
@@ -25,6 +36,9 @@ export class MarketPanel {
   private sellMode: SellMode = 'qty';
   private buyInputValue = '100';
   private sellInputValue = '0';
+  private buyUseMax = false;
+  private sellUseMax = false;
+  private tradeInFlight = false;
 
   public mount(parent: HTMLElement, state: GameState): void {
     this.container = parent;
@@ -45,54 +59,69 @@ export class MarketPanel {
     const target = e.target as HTMLInputElement;
     if (target.id === 'market-buy-input') {
       this.buyInputValue = target.value;
+      this.buyUseMax = false;
       this.updateTradePreviews();
     } else if (target.id === 'market-sell-input') {
       this.sellInputValue = target.value;
+      this.sellUseMax = false;
       this.updateTradePreviews();
     }
   };
 
-  private estimateSlippagePct(usdSize: number, volume24h: number): number {
-    const depth = Math.max(10_000, volume24h * 0.08);
-    return Math.min(8, (usdSize / depth) * 100);
-  }
-
-  private getBuyUsdAmount(price: number): number {
+  private getBuyQuote(state: GameState): { usdToSpend: number; fee: number; slippagePct: number; estCoins: number } {
+    if (this.buyUseMax) {
+      const q = calculateMaxBuyQuote(state, this.selectedCoin, 1);
+      return { usdToSpend: q.usdToSpend, fee: q.fee, slippagePct: q.slippagePct, estCoins: q.coinAmount };
+    }
     const raw = Number(this.buyInputValue) || 0;
-    if (this.buyMode === 'usd') return raw;
-    return raw * price * (1 + MARKET_CONFIG.transactionFeeRate);
+    if (raw <= 0) {
+      return { usdToSpend: 0, fee: 0, slippagePct: 0, estCoins: 0 };
+    }
+    if (this.buyMode === 'usd') {
+      const usdToSpend = Math.max(0, raw);
+      const { slippagePct, executionPrice } = estimateTradeImpact(state, this.selectedCoin, 'BUY', usdToSpend);
+      const fee = usdToSpend * MARKET_CONFIG.transactionFeeRate;
+      const estCoins = executionPrice > 0 ? Math.max(0, (usdToSpend - fee) / executionPrice) : 0;
+      return { usdToSpend, fee, slippagePct, estCoins };
+    }
+    const q = calculateBuyUsdForQty(state, this.selectedCoin, raw);
+    return { usdToSpend: q.usdToSpend, fee: q.fee, slippagePct: q.slippagePct, estCoins: raw };
   }
 
-  private getSellCoinAmount(price: number): number {
+  private getSellQuote(state: GameState): { coinAmount: number; fee: number; slippagePct: number; netUsd: number } {
+    if (this.sellUseMax) {
+      const q = calculateMaxSellQuote(state, this.selectedCoin, 1);
+      return { coinAmount: q.coinAmount, fee: q.fee, slippagePct: q.slippagePct, netUsd: q.netUsd };
+    }
     const raw = Number(this.sellInputValue) || 0;
-    if (this.sellMode === 'qty') return raw;
-    return price > 0 ? raw / price : 0;
+    if (raw <= 0) {
+      return { coinAmount: 0, fee: 0, slippagePct: 0, netUsd: 0 };
+    }
+    const spot = state.market[this.selectedCoin].currentPrice;
+    const coinAmount = this.sellMode === 'qty' ? raw : spot > 0 ? floorToDecimals(raw / spot, 8) : 0;
+    const { slippagePct, executionPrice } = estimateTradeImpact(state, this.selectedCoin, 'SELL', coinAmount * spot);
+    const gross = coinAmount * executionPrice;
+    const fee = gross * MARKET_CONFIG.transactionFeeRate;
+    const netUsd = Math.max(0, gross - fee);
+    return { coinAmount, fee, slippagePct, netUsd };
   }
 
   private updateTradePreviews(): void {
     const state = this.stateRef;
     if (!state || !this.container) return;
-    const market = state.market[this.selectedCoin];
-    const price = market.currentPrice;
     const coinDef = CRYPTO_MAP[this.selectedCoin];
 
-    const buyUsd = this.getBuyUsdAmount(price);
-    const buyFee = buyUsd * MARKET_CONFIG.transactionFeeRate;
-    const buySlip = this.estimateSlippagePct(buyUsd, market.volume24h ?? coinDef.initialVolume24h);
-    const estCoins = price > 0 ? Math.max(0, (buyUsd - buyFee) / (price * (1 + buySlip / 100))) : 0;
+    const lang = getLanguage();
+    const buyQ = this.getBuyQuote(state);
     const buyPreview = this.container.querySelector('#market-buy-preview');
     if (buyPreview) {
-      buyPreview.textContent = `Fee (1.5%): ${formatUsd(buyFee)} • Est. Slippage: ~${buySlip.toFixed(2)}% • Receive: ~${formatNumber(estCoins, 4)} ${coinDef.symbol}`;
+      buyPreview.textContent = `${t('market.feeLabel', { pct: '1.5' })}: ${formatUsd(buyQ.fee)} • ${t('market.slippageLabel')}: ~${localizeDigits(buyQ.slippagePct.toFixed(2), lang)}% • ${t('market.receiveLabel')}: ~${formatNumber(buyQ.estCoins, 4)} ${coinDef.symbol}`;
     }
 
-    const sellCoins = this.getSellCoinAmount(price);
-    const gross = sellCoins * price;
-    const sellFee = gross * MARKET_CONFIG.transactionFeeRate;
-    const sellSlip = this.estimateSlippagePct(gross, market.volume24h ?? coinDef.initialVolume24h);
-    const netUsd = Math.max(0, gross * (1 - sellSlip / 100) - sellFee);
+    const sellQ = this.getSellQuote(state);
     const sellPreview = this.container.querySelector('#market-sell-preview');
     if (sellPreview) {
-      sellPreview.textContent = `Fee (1.5%): ${formatUsd(sellFee)} • Est. Slippage: ~${sellSlip.toFixed(2)}% • Net: ~${formatUsd(netUsd)}`;
+      sellPreview.textContent = `${t('market.feeLabel', { pct: '1.5' })}: ${formatUsd(sellQ.fee)} • ${t('market.slippageLabel')}: ~${localizeDigits(sellQ.slippagePct.toFixed(2), lang)}% • ${t('market.netLabel')}: ~${formatUsd(sellQ.netUsd)}`;
     }
   }
 
@@ -120,6 +149,7 @@ export class MarketPanel {
     const buyModeBtn = target.closest<HTMLButtonElement>('[data-buy-mode]');
     if (buyModeBtn) {
       this.buyMode = buyModeBtn.dataset.buyMode as BuyMode;
+      this.buyUseMax = false;
       this.buyInputValue = this.buyMode === 'usd' ? '100' : '10';
       eventBus.emit('sound:play', { key: 'click' });
       this.render(state);
@@ -129,6 +159,7 @@ export class MarketPanel {
     const sellModeBtn = target.closest<HTMLButtonElement>('[data-sell-mode]');
     if (sellModeBtn) {
       this.sellMode = sellModeBtn.dataset.sellMode as SellMode;
+      this.sellUseMax = false;
       this.sellInputValue = '0';
       eventBus.emit('sound:play', { key: 'click' });
       this.render(state);
@@ -138,12 +169,12 @@ export class MarketPanel {
     const quickBuy = target.closest<HTMLButtonElement>('[data-buy-pct]');
     if (quickBuy) {
       const pct = Number(quickBuy.dataset.buyPct);
-      const price = state.market[this.selectedCoin].currentPrice;
-      const usd = state.cash * pct;
+      const quote = calculateMaxBuyQuote(state, this.selectedCoin, pct);
+      this.buyUseMax = pct >= 1;
       this.buyInputValue =
         this.buyMode === 'usd'
-          ? usd.toFixed(2)
-          : (price > 0 ? (usd * (1 - MARKET_CONFIG.transactionFeeRate)) / price : 0).toFixed(4);
+          ? quote.usdToSpend.toFixed(2)
+          : String(floorToDecimals(quote.coinAmount, 6));
       const input = this.container?.querySelector<HTMLInputElement>('#market-buy-input');
       if (input) input.value = this.buyInputValue;
       this.updateTradePreviews();
@@ -153,10 +184,12 @@ export class MarketPanel {
     const quickSell = target.closest<HTMLButtonElement>('[data-sell-pct]');
     if (quickSell) {
       const pct = Number(quickSell.dataset.sellPct);
-      const balance = state.wallets[this.selectedCoin];
-      const price = state.market[this.selectedCoin].currentPrice;
+      const quote = calculateMaxSellQuote(state, this.selectedCoin, pct);
+      this.sellUseMax = pct >= 1;
       this.sellInputValue =
-        this.sellMode === 'qty' ? (balance * pct).toFixed(4) : (balance * pct * price).toFixed(2);
+        this.sellMode === 'qty'
+          ? String(floorToDecimals(quote.coinAmount, 8))
+          : floorToDecimals(quote.grossUsd, 2).toFixed(2);
       const input = this.container?.querySelector<HTMLInputElement>('#market-sell-input');
       if (input) input.value = this.sellInputValue;
       this.updateTradePreviews();
@@ -164,7 +197,7 @@ export class MarketPanel {
     }
 
     const actionBtn = target.closest<HTMLButtonElement>('[data-trade-action]');
-    if (!actionBtn) return;
+    if (!actionBtn || this.tradeInFlight) return;
 
     const tradeAction = actionBtn.dataset.tradeAction;
     const coin = this.selectedCoin;
@@ -172,50 +205,65 @@ export class MarketPanel {
     const price = state.market[coin].currentPrice;
 
     if (tradeAction === 'buy') {
-      const usd = this.getBuyUsdAmount(price);
+      const quote = this.getBuyQuote(state);
+      const usd = quote.usdToSpend;
       if (!Number.isFinite(usd) || usd <= 0) {
         pushNotification(state, 'Invalid Amount', 'Enter a valid buy amount.', 'warning');
         return;
       }
-      const fee = usd * MARKET_CONFIG.transactionFeeRate;
-      const estCoins = (usd - fee) / price;
+      const idempotencyKey = `ui_buy_${coin}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       showConfirmDialog({
         title: `Buy ${coinDef.symbol}`,
-        message: `Spend ${formatUsd(usd)} (incl. ${formatUsd(fee)} fee) to buy ~${formatNumber(estCoins, 4)} ${coinDef.symbol} at ${formatUsd(price)}?`,
+        message: `Spend ${formatExactUsd(usd)} (incl. ${formatUsd(quote.fee)} fee) to buy ~${formatNumber(quote.estCoins, 4)} ${coinDef.symbol} at ${formatUsd(price)}?`,
         confirmLabel: 'Confirm Buy',
         onConfirm: () => {
-          const res = buyCrypto(state, coin, usd);
-          if (res.ok) {
-            pushNotification(state, 'Order Filled', `Bought ${coinDef.symbol} for ${formatUsd(usd)}.`, 'success');
-            eventBus.emit('state:changed', state);
-          } else {
-            eventBus.emit('sound:play', { key: 'error' });
-            pushNotification(state, 'Buy Failed', res.error ?? 'Order failed.', 'danger');
+          if (this.tradeInFlight) return;
+          this.tradeInFlight = true;
+          try {
+            const finalQuote = this.buyUseMax ? calculateMaxBuyQuote(state, coin, 1) : quote;
+            const res = buyCrypto(state, coin, finalQuote.usdToSpend, idempotencyKey);
+            if (res.ok) {
+              this.buyUseMax = false;
+              pushNotification(state, 'Order Filled', `Bought ${coinDef.symbol} for ${formatUsd(finalQuote.usdToSpend)}.`, 'success');
+              eventBus.emit('state:changed', state);
+            } else {
+              eventBus.emit('sound:play', { key: 'error' });
+              pushNotification(state, 'Buy Failed', res.error ?? 'Order failed.', 'danger');
+            }
+          } finally {
+            this.tradeInFlight = false;
           }
         },
       });
     } else if (tradeAction === 'sell') {
-      const amount = this.getSellCoinAmount(price);
+      const quote = this.getSellQuote(state);
+      const amount = quote.coinAmount;
       if (!Number.isFinite(amount) || amount <= 0) {
         pushNotification(state, 'Invalid Amount', 'Enter a valid sell amount.', 'warning');
         return;
       }
-      const gross = amount * price;
-      const fee = gross * MARKET_CONFIG.transactionFeeRate;
-      const net = gross - fee;
+      const idempotencyKey = `ui_sell_${coin}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       showConfirmDialog({
         title: `Sell ${coinDef.symbol}`,
-        message: `Sell ${formatNumber(amount, 4)} ${coinDef.symbol} at ${formatUsd(price)} for ~${formatUsd(net)} net (after ${formatUsd(fee)} fee)?`,
+        message: `Sell ${formatNumber(amount, 4)} ${coinDef.symbol} at ${formatUsd(price)} for ~${formatUsd(quote.netUsd)} net (after ${formatUsd(quote.fee)} fee)?`,
         confirmLabel: 'Confirm Sell',
         onConfirm: () => {
-          const res = sellCrypto(state, coin, amount);
-          if (res.ok) {
-            pushNotification(state, 'Coins Sold', `Sold ${formatNumber(amount, 4)} ${coinDef.symbol} for ${formatUsd(net)}.`, 'success');
-            this.sellInputValue = '0';
-            eventBus.emit('state:changed', state);
-          } else {
-            eventBus.emit('sound:play', { key: 'error' });
-            pushNotification(state, 'Sell Failed', res.error ?? 'Order failed.', 'danger');
+          if (this.tradeInFlight) return;
+          this.tradeInFlight = true;
+          try {
+            const finalAmount = this.sellUseMax ? calculateMaxSellQuote(state, coin, 1).coinAmount : amount;
+            const res = sellCrypto(state, coin, finalAmount, idempotencyKey);
+            if (res.ok) {
+              this.sellUseMax = false;
+              pushNotification(state, 'Coins Sold', `Sold ${formatNumber(finalAmount, 4)} ${coinDef.symbol} for ${formatUsd(res.netUsd ?? quote.netUsd)}.`, 'success');
+              this.sellInputValue = '0';
+              eventBus.emit('state:changed', state);
+            } else {
+              eventBus.emit('sound:play', { key: 'error' });
+              pushNotification(state, 'Sell Failed', res.error ?? 'Order failed.', 'danger');
+            }
+          } finally {
+            this.tradeInFlight = false;
           }
         },
       });
@@ -302,7 +350,7 @@ export class MarketPanel {
     const circSupply = market.circulatingSupply ?? coinDef.circulatingSupply;
     const sentimentVal = market.sentiment ?? 0;
     const sentimentLabel =
-      sentimentVal > 0.2 ? 'Bullish' : sentimentVal < -0.2 ? 'Bearish' : 'Neutral';
+      sentimentVal > 0.2 ? t('market.bullish') : sentimentVal < -0.2 ? t('market.bearish') : t('market.neutral');
 
     const txRows = state.transactions.slice(0, 12).map(
       (tx) => `
@@ -357,40 +405,40 @@ export class MarketPanel {
       <div class="market-trade-grid">
         <div class="pixel-card item-card">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div class="item-title" style="color:var(--accent-cyan);">Buy ${coinDef.symbol}</div>
+            <div class="item-title" style="color:var(--accent-cyan);">${t('market.buyTitle', { symbol: coinDef.symbol })}</div>
             <div style="display:flex; gap:4px;">
-              <button class="tab-btn ${this.buyMode === 'usd' ? 'active' : ''}" data-buy-mode="usd">USD</button>
-              <button class="tab-btn ${this.buyMode === 'qty' ? 'active' : ''}" data-buy-mode="qty">Qty</button>
+              <button class="tab-btn ${this.buyMode === 'usd' ? 'active' : ''}" data-buy-mode="usd">${t('market.usdMode')}</button>
+              <button class="tab-btn ${this.buyMode === 'qty' ? 'active' : ''}" data-buy-mode="qty">${t('market.qtyMode')}</button>
             </div>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
-            <input id="market-buy-input" type="number" min="0" step="any" class="pixel-input" style="flex:1; min-width:0;" value="${escapeHtml(this.buyInputValue)}" placeholder="${this.buyMode === 'usd' ? 'USD Amount' : `${coinDef.symbol} Qty`}" />
-            <button class="btn btn-primary btn-sm" data-trade-action="buy">Buy</button>
+            <input id="market-buy-input" type="number" min="0" step="any" class="pixel-input" style="flex:1; min-width:0;" value="${escapeHtml(this.buyInputValue)}" placeholder="${this.buyMode === 'usd' ? t('market.usdMode') : coinDef.symbol}" />
+            <button class="btn btn-primary btn-sm" data-trade-action="buy">${t('common.buy')}</button>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="btn btn-sm" data-buy-pct="0.25">25% Cash</button>
-            <button class="btn btn-sm" data-buy-pct="0.5">50% Cash</button>
-            <button class="btn btn-sm" data-buy-pct="1">MAX</button>
+            <button class="btn btn-sm" data-buy-pct="0.25">${t('market.cash25')}</button>
+            <button class="btn btn-sm" data-buy-pct="0.5">${t('market.cash50')}</button>
+            <button class="btn btn-sm" data-buy-pct="1">${t('market.max')}</button>
           </div>
           <div id="market-buy-preview" class="item-desc"></div>
         </div>
 
         <div class="pixel-card item-card">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div class="item-title" style="color:var(--accent-green);">Sell ${coinDef.symbol}</div>
+            <div class="item-title" style="color:var(--accent-green);">${t('market.sellTitle', { symbol: coinDef.symbol })}</div>
             <div style="display:flex; gap:4px;">
-              <button class="tab-btn ${this.sellMode === 'qty' ? 'active' : ''}" data-sell-mode="qty">Qty</button>
-              <button class="tab-btn ${this.sellMode === 'usd' ? 'active' : ''}" data-sell-mode="usd">USD</button>
+              <button class="tab-btn ${this.sellMode === 'qty' ? 'active' : ''}" data-sell-mode="qty">${t('market.qtyMode')}</button>
+              <button class="tab-btn ${this.sellMode === 'usd' ? 'active' : ''}" data-sell-mode="usd">${t('market.usdMode')}</button>
             </div>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
-            <input id="market-sell-input" type="number" min="0" step="any" class="pixel-input" style="flex:1; min-width:0;" value="${escapeHtml(this.sellInputValue)}" placeholder="${this.sellMode === 'qty' ? `${coinDef.symbol} Qty` : 'USD Value'}" />
-            <button class="btn btn-success btn-sm" data-trade-action="sell">Sell</button>
+            <input id="market-sell-input" type="number" min="0" step="any" class="pixel-input" style="flex:1; min-width:0;" value="${escapeHtml(this.sellInputValue)}" placeholder="${this.sellMode === 'qty' ? coinDef.symbol : t('market.usdMode')}" />
+            <button class="btn btn-success btn-sm" data-trade-action="sell">${t('common.sell')}</button>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="btn btn-sm" data-sell-pct="0.25">25%</button>
-            <button class="btn btn-sm" data-sell-pct="0.5">50%</button>
-            <button class="btn btn-sm" data-sell-pct="1">MAX</button>
+            <button class="btn btn-sm" data-sell-pct="0.25">${localizeDigits('25%', getLanguage())}</button>
+            <button class="btn btn-sm" data-sell-pct="0.5">${localizeDigits('50%', getLanguage())}</button>
+            <button class="btn btn-sm" data-sell-pct="1">${t('market.max')}</button>
           </div>
           <div id="market-sell-preview" class="item-desc"></div>
         </div>
@@ -398,8 +446,8 @@ export class MarketPanel {
 
       <div class="pixel-card" style="padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-          <strong>Portfolio Summary</strong>
-          <span class="font-retro" style="font-size:20px; color:var(--accent-amber);">Total Value: ${formatUsd(portfolioUsd)}</span>
+          <strong>${t('market.portfolioSummary')}</strong>
+          <span class="font-retro" style="font-size:20px; color:var(--accent-amber);">${t('market.totalValue')}: ${formatUsd(portfolioUsd)}</span>
         </div>
         <div class="grid-summary">
           ${CRYPTOCURRENCIES.map((c) => {
@@ -419,10 +467,10 @@ export class MarketPanel {
       </div>
 
       <div class="pixel-card" style="padding:12px;">
-        <strong style="display:block; margin-bottom:8px;">Recent Transactions</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('market.recentTx')}</strong>
         ${
           txRows.length === 0
-            ? '<p class="item-desc">No trades executed yet.</p>'
+            ? `<p class="item-desc">${t('market.noTrades')}</p>`
             : `<div class="table-scroll">
                 <table class="pixel-table">
                   <thead>

@@ -1,8 +1,18 @@
 import { audioManager } from '../audio/AudioManager';
 import { eventBus } from '../game/EventBus';
 import { gameController } from '../game/GameController';
-import { hasSavedGame } from '../systems/SaveSystem';
+import { getLanguage, setLanguage, t, type GameLanguage } from '../i18n';
+import {
+  SAVE_SLOT_IDS,
+  deleteSaveAsync,
+  getActiveSaveSlotId,
+  hasSavedGame,
+  listSaveSlotsAsync,
+  loadGameAsync,
+  renameSaveSlotAsync,
+} from '../systems/SaveSystem';
 import type { NavSection } from '../types/game';
+import { localizeDigits } from '../utils/numberFormat';
 import { CameraControls } from './CameraControls';
 import { CasinoPanel } from './CasinoPanel';
 import { ElectricityPanel } from './ElectricityPanel';
@@ -12,15 +22,19 @@ import { MarketPanel } from './MarketPanel';
 import { MiningPanel } from './MiningPanel';
 import { NavBar } from './NavBar';
 import { NotificationToast } from './NotificationToast';
+import { PayrollPanel } from './PayrollPanel';
 import { PropertyPanel } from './PropertyPanel';
 import { QuickInventoryBar } from './QuickInventoryBar';
 import { RackModal } from './RackModal';
 import { SettingsPanel } from './SettingsPanel';
 import { ShopPanel } from './ShopPanel';
+import { StaffPanel } from './StaffPanel';
 import './styles.css';
 import { SurvivalPanel } from './SurvivalPanel';
+import { TradersPanel } from './TradersPanel';
 import { TutorialOverlay } from './TutorialOverlay';
-import { formatUsd } from './utils';
+import { VehiclesPanel } from './VehiclesPanel';
+import { escapeHtml, formatUsd, showConfirmDialog } from './utils';
 
 interface PanelController {
   mount(parent: HTMLElement, state: typeof gameController.state): void;
@@ -28,17 +42,12 @@ interface PanelController {
   render(state: typeof gameController.state): void;
 }
 
-const SECTION_TITLES: Record<Exclude<NavSection, 'room'>, string> = {
-  shop: 'Hardware & Supply Shop',
-  mining: 'Mining Management',
-  market: 'Crypto Market Exchange',
-  casino: 'Casino — Blackjack & Roulette',
-  electricity: 'Electricity & Billing',
-  inventory: 'Equipment Inventory',
-  property: 'Property & Room Upgrades',
-  survival: 'Survival, Stats & Achievements',
-  settings: 'Game Settings & Saves',
-};
+function formatPlaytime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+}
 
 export class UIManager {
   private root: HTMLElement | null = null;
@@ -57,10 +66,14 @@ export class UIManager {
   private shopPanel = new ShopPanel();
   private miningPanel = new MiningPanel();
   private marketPanel = new MarketPanel();
+  private staffPanel = new StaffPanel();
+  private tradersPanel = new TradersPanel();
+  private payrollPanel = new PayrollPanel();
   private casinoPanel = new CasinoPanel();
   private electricityPanel = new ElectricityPanel();
   private inventoryPanel = new InventoryPanel();
   private propertyPanel = new PropertyPanel();
+  private vehiclesPanel = new VehiclesPanel();
   private survivalPanel = new SurvivalPanel();
   private settingsPanel = new SettingsPanel();
 
@@ -79,6 +92,12 @@ export class UIManager {
     this.inventoryPanel.onRequestRoomView = () => {
       this.setActiveSection('room');
     };
+    this.electricityPanel.onNavigateToYard = () => {
+      this.setActiveSection('room');
+    };
+    this.propertyPanel.onNavigateToYard = () => {
+      this.setActiveSection('room');
+    };
     this.cameraControls.onOpenProperty = () => {
       this.setActiveSection('property');
     };
@@ -93,10 +112,14 @@ export class UIManager {
       shop: this.shopPanel,
       mining: this.miningPanel,
       market: this.marketPanel,
+      staff: this.staffPanel,
+      traders: this.tradersPanel,
+      payroll: this.payrollPanel,
       casino: this.casinoPanel,
       electricity: this.electricityPanel,
       inventory: this.inventoryPanel,
       property: this.propertyPanel,
+      vehicles: this.vehiclesPanel,
       survival: this.survivalPanel,
       settings: this.settingsPanel,
     };
@@ -150,7 +173,7 @@ export class UIManager {
       this.overlayWrapEl.style.display = 'none';
     } else {
       this.overlayWrapEl.style.display = 'flex';
-      this.panelTitleEl.textContent = SECTION_TITLES[section];
+      this.panelTitleEl.textContent = t(`sections.${section}`);
       this.panelBodyEl.innerHTML = '';
       this.panels[section].mount(this.panelBodyEl, gameController.state);
     }
@@ -166,7 +189,6 @@ export class UIManager {
     if (!this.root) return;
     this.root.innerHTML = '';
 
-    // Main Game Shell (Top HUD + Full-Screen Relative Workspace Stage)
     this.gameShellEl = document.createElement('div');
     this.gameShellEl.className = 'game-shell';
 
@@ -194,7 +216,7 @@ export class UIManager {
             <span class="led-dot led-cyan"></span>
             <span id="ui-panel-title"></span>
           </div>
-          <button class="panel-close-btn" id="ui-panel-close" title="Close (Return to Room)">X</button>
+          <button class="panel-close-btn" id="ui-panel-close" title="Close">X</button>
         </div>
         <div class="panel-body" id="ui-panel-body"></div>
       </div>
@@ -232,6 +254,17 @@ export class UIManager {
       this.renderAll();
     });
 
+    eventBus.on('language:changed', () => {
+      if (this.panelTitleEl && this.activeSection !== 'room') {
+        this.panelTitleEl.textContent = t(`sections.${this.activeSection}`);
+      }
+      this.renderAll();
+    });
+
+    eventBus.on('scene:changed', (mode) => {
+      this.setSceneMode(mode === 'menu' ? 'menu' : 'game');
+    });
+
     eventBus.on('time:tick', () => {
       const now = performance.now();
       if (now - this.lastTickRenderMs < 250) return;
@@ -240,6 +273,10 @@ export class UIManager {
     });
 
     eventBus.on('floor:changed', () => {
+      this.renderAll();
+    });
+
+    eventBus.on('property:changed', () => {
       this.renderAll();
     });
 
@@ -292,36 +329,56 @@ export class UIManager {
   private renderMainMenu(): void {
     if (!this.mainMenuEl) return;
     const canContinue = hasSavedGame();
+    const lang = getLanguage();
 
     this.mainMenuEl.innerHTML = `
       <div class="main-menu-card">
-        <div>
-          <div class="main-menu-title">HASHROOM</div>
-          <div class="main-menu-subtitle">MINING TYCOON</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px;">
+          <span class="badge badge-cyan">v2.0 EXPANSION</span>
+          <div style="display:flex; gap:4px;">
+            <button class="btn btn-sm ${lang === 'en' ? 'btn-primary' : ''}" data-menu-lang="en">EN</button>
+            <button class="btn btn-sm ${lang === 'fa' ? 'btn-primary' : ''}" data-menu-lang="fa">فارسی</button>
+          </div>
         </div>
-        <p class="item-desc">
-          Build a retro crypto mining empire from a cramped basement studio into a multi-floor data center.
-        </p>
+        <div>
+          <div class="main-menu-title">${t('app.title')}</div>
+          <div class="main-menu-subtitle">${t('app.subtitle')}</div>
+        </div>
+        <p class="item-desc">${t('app.tagline')}</p>
         <div class="main-menu-buttons">
-          <button class="btn btn-primary" data-menu-action="new-game">New Game</button>
-          <button class="btn btn-success" data-menu-action="continue" ${canContinue ? '' : 'disabled'}>Continue</button>
-          <button class="btn" data-menu-action="settings">Settings</button>
-          <button class="btn" data-menu-action="credits">Credits</button>
+          <button class="btn btn-success" data-menu-action="continue" ${canContinue ? '' : 'disabled'}>${t('menu.continue')}</button>
+          <button class="btn btn-primary" data-menu-action="new-game">${t('menu.newGame')}</button>
+          <button class="btn" data-menu-action="load-slots">${t('menu.loadGame')}</button>
+          <button class="btn" data-menu-action="settings">${t('menu.settings')}</button>
+          <button class="btn" data-menu-action="credits">${t('menu.credits')}</button>
         </div>
       </div>
     `;
 
     this.mainMenuEl.onclick = (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-menu-action]');
+      const target = e.target as HTMLElement;
+      const langBtn = target.closest<HTMLButtonElement>('[data-menu-lang]');
+      if (langBtn) {
+        const nextLang = langBtn.dataset.menuLang as GameLanguage;
+        gameController.state.language = nextLang;
+        setLanguage(nextLang);
+        this.renderMainMenu();
+        return;
+      }
+
+      const btn = target.closest<HTMLButtonElement>('[data-menu-action]');
       if (!btn || btn.disabled) return;
       const action = btn.dataset.menuAction;
 
       if (action === 'new-game') {
         eventBus.emit('sound:play', { key: 'click' });
-        this.showStoryIntroModal();
+        void this.showSaveSlotsModal('new');
+      } else if (action === 'load-slots') {
+        eventBus.emit('sound:play', { key: 'click' });
+        void this.showSaveSlotsModal('load');
       } else if (action === 'continue') {
         eventBus.emit('sound:play', { key: 'click' });
-        if (gameController.continueGame()) {
+        if (gameController.continueGame(getActiveSaveSlotId())) {
           this.inMainMenu = false;
           this.syncVisibility();
           this.renderAll();
@@ -336,25 +393,197 @@ export class UIManager {
     };
   }
 
-  private showStoryIntroModal(): void {
+  private async showSaveSlotsModal(mode: 'load' | 'new'): Promise<void> {
+    const existing = document.getElementById('hashroom-slots-modal');
+    if (existing) existing.remove();
+
+    const slots = await listSaveSlotsAsync();
+    const byId = new Map(slots.map((s) => [s.slotId, s]));
+    const activeSlot = getActiveSaveSlotId();
+    const lang = getLanguage();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'hashroom-slots-modal';
+    backdrop.className = 'modal-backdrop';
+
+    const renderList = () => {
+      const cardsHtml = SAVE_SLOT_IDS.map((slotId, idx) => {
+        const summary = byId.get(slotId);
+        const isActive = slotId === activeSlot;
+        const slotNum = localizeDigits(String(idx + 1), lang);
+
+        if (!summary) {
+          return `
+            <div class="save-slot-card ${isActive ? 'active-slot' : ''}">
+              <div class="save-slot-header">
+                <strong>${t('menu.slotEmpty')} #${slotNum}</strong>
+                <span class="badge badge-dim">${slotId}</span>
+              </div>
+              <div class="save-slot-actions">
+                <button class="btn btn-primary btn-sm" data-slot-create="${slotId}">${t('menu.createSlot')}</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const dateStr = localizeDigits(
+          `D${String(summary.day).padStart(2, '0')}/M${String(summary.month).padStart(2, '0')}/Y${summary.year}`,
+          lang,
+        );
+        const playtimeStr = formatPlaytime(summary.realSecondsPlayed ?? 0);
+
+        return `
+          <div class="save-slot-card ${isActive ? 'active-slot' : ''}">
+            <div class="save-slot-header">
+              <strong>${escapeHtml(summary.label)}</strong>
+              <span class="badge ${isActive ? 'badge-cyan' : 'badge-green'}">${t('menu.level', { level: summary.playerLevel ?? 1 })}</span>
+            </div>
+            <div class="save-slot-meta">
+              <span>🏢 ${escapeHtml(summary.propertyName ?? 'Starter House')}</span>
+              <span>💵 ${formatUsd(summary.cash, 0)}</span>
+              <span>📅 ${dateStr}</span>
+              <span>⏱ ${playtimeStr}</span>
+              <span>⚙ ${summary.machinesCount ?? 1}</span>
+              <span>👷 ${summary.employeesCount ?? 0}</span>
+            </div>
+            <div class="save-slot-actions">
+              ${
+                mode === 'load'
+                  ? `<button class="btn btn-success btn-sm" data-slot-load="${slotId}">${t('menu.playSlot')}</button>`
+                  : `<button class="btn btn-primary btn-sm" data-slot-overwrite="${slotId}">${t('menu.newGame')}</button>`
+              }
+              <button class="btn btn-sm" data-slot-rename="${slotId}">${t('common.rename')}</button>
+              <button class="btn btn-danger btn-sm" data-slot-delete="${slotId}">${t('common.delete')}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      backdrop.innerHTML = `
+        <div class="modal-box">
+          <div class="panel-header">
+            <div class="panel-title">${t('menu.selectSlot')}</div>
+            <button class="panel-close-btn" data-close="true">X</button>
+          </div>
+          <div class="panel-body">
+            <div class="save-slots-list">${cardsHtml}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    renderList();
+
+    backdrop.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      if (target === backdrop || target.closest('[data-close]')) {
+        backdrop.remove();
+        return;
+      }
+
+      const createBtn = target.closest<HTMLButtonElement>('[data-slot-create]');
+      if (createBtn) {
+        const sid = createBtn.dataset.slotCreate!;
+        backdrop.remove();
+        this.showStoryIntroModal(sid);
+        return;
+      }
+
+      const overwriteBtn = target.closest<HTMLButtonElement>('[data-slot-overwrite]');
+      if (overwriteBtn) {
+        const sid = overwriteBtn.dataset.slotOverwrite!;
+        const s = byId.get(sid);
+        showConfirmDialog({
+          title: t('menu.newGame'),
+          message: t('menu.confirmOverwriteSlot', { name: s?.label ?? sid }),
+          confirmLabel: t('menu.newGame'),
+          danger: true,
+          onConfirm: () => {
+            backdrop.remove();
+            this.showStoryIntroModal(sid);
+          },
+        });
+        return;
+      }
+
+      const loadBtn = target.closest<HTMLButtonElement>('[data-slot-load]');
+      if (loadBtn) {
+        const sid = loadBtn.dataset.slotLoad!;
+        void loadGameAsync(sid).then((loaded) => {
+          if (loaded) {
+            backdrop.remove();
+            gameController.loadState(loaded, sid);
+            this.inMainMenu = false;
+            this.activeSection = 'room';
+            this.syncVisibility();
+            this.renderAll();
+          }
+        });
+        return;
+      }
+
+      const renameBtn = target.closest<HTMLButtonElement>('[data-slot-rename]');
+      if (renameBtn) {
+        const sid = renameBtn.dataset.slotRename!;
+        const cur = byId.get(sid)?.label ?? sid;
+        const nextName = window.prompt(t('menu.enterSaveName'), cur);
+        if (nextName && nextName.trim()) {
+          void renameSaveSlotAsync(sid, nextName.trim()).then(async () => {
+            const updated = await listSaveSlotsAsync();
+            byId.clear();
+            for (const u of updated) byId.set(u.slotId, u);
+            renderList();
+          });
+        }
+        return;
+      }
+
+      const delBtn = target.closest<HTMLButtonElement>('[data-slot-delete]');
+      if (delBtn) {
+        const sid = delBtn.dataset.slotDelete!;
+        const s = byId.get(sid);
+        showConfirmDialog({
+          title: t('common.delete'),
+          message: t('menu.confirmDeleteSlot', { name: s?.label ?? sid }),
+          confirmLabel: t('common.delete'),
+          danger: true,
+          onConfirm: () => {
+            void deleteSaveAsync(sid).then(() => {
+              byId.delete(sid);
+              renderList();
+              this.renderMainMenu();
+            });
+          },
+        });
+      }
+    });
+
+    document.body.appendChild(backdrop);
+  }
+
+  private showStoryIntroModal(slotId = getActiveSaveSlotId()): void {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
+    const slotNum = slotId.replace('slot_', '');
+    const defaultName = `Career ${slotNum}`;
+
     backdrop.innerHTML = `
       <div class="modal-box modal-box-sm">
         <div class="panel-header">
-          <div class="panel-title">Your Mining Journey Begins</div>
+          <div class="panel-title">${t('menu.newGame')}</div>
           <button class="panel-close-btn" data-close="true">X</button>
         </div>
         <div class="panel-body">
           <p class="item-desc" style="font-size:13px; color:var(--text-main); line-height:1.6;">
-            You just rented a modest basement studio with <strong>$1,200</strong> in savings and a <strong>3 kW</strong> residential breaker.
+            ${t('app.tagline')}
           </p>
-          <p class="item-desc" style="font-size:13px; color:var(--text-main); line-height:1.6;">
-            Buy your first rack and mining rig, manage heat and electricity bills, trade PIXEL, HASH, and NOVA on the live market, and keep yourself fed!
-          </p>
+          <label style="display:flex; flex-direction:column; gap:6px;">
+            <span style="font-size:12px;">${t('menu.enterSaveName')}</span>
+            <input id="new-save-name-input" type="text" class="pixel-input" value="${escapeHtml(defaultName)}" maxlength="32" />
+          </label>
           <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
-            <button class="btn" data-close="true">Back</button>
-            <button class="btn btn-primary" data-begin="true">Begin Mining</button>
+            <button class="btn" data-close="true">${t('common.back')}</button>
+            <button class="btn btn-primary" data-begin="true">${t('menu.playSlot')}</button>
           </div>
         </div>
       </div>
@@ -365,8 +594,10 @@ export class UIManager {
       if (target === backdrop || target.closest('[data-close]')) {
         backdrop.remove();
       } else if (target.closest('[data-begin]')) {
+        const input = backdrop.querySelector<HTMLInputElement>('#new-save-name-input');
+        const label = input?.value.trim() || defaultName;
         backdrop.remove();
-        gameController.startNewGame();
+        gameController.startNewGame(slotId, label);
         this.inMainMenu = false;
         this.activeSection = 'room';
         this.syncVisibility();
@@ -381,24 +612,33 @@ export class UIManager {
     const state = gameController.state;
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
+    const lang = getLanguage();
+
     backdrop.innerHTML = `
       <div class="modal-box modal-box-sm">
         <div class="panel-header">
-          <div class="panel-title">Audio Settings</div>
+          <div class="panel-title">${t('menu.settings')}</div>
           <button class="panel-close-btn" data-close="true">X</button>
         </div>
         <div class="panel-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>${t('settings.languageLabel')}</span>
+            <div class="lang-toggle-group">
+              <button class="btn btn-sm ${lang === 'en' ? 'btn-primary' : ''}" data-modal-lang="en">${t('settings.langEn')}</button>
+              <button class="btn btn-sm ${lang === 'fa' ? 'btn-primary' : ''}" data-modal-lang="fa">${t('settings.langFa')}</button>
+            </div>
+          </div>
           <label style="display:flex; justify-content:space-between; align-items:center;">
-            <span>Music Volume</span>
+            <span>${t('settings.musicVolume')}</span>
             <input id="menu-music-vol" type="range" min="0" max="1" step="0.05" value="${state.audio.musicVolume}" />
           </label>
           <label style="display:flex; justify-content:space-between; align-items:center;">
-            <span>SFX Volume</span>
+            <span>${t('settings.sfxVolume')}</span>
             <input id="menu-sfx-vol" type="range" min="0" max="1" step="0.05" value="${state.audio.sfxVolume}" />
           </label>
           <label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
             <input id="menu-mute" type="checkbox" ${state.audio.muted ? 'checked' : ''} />
-            <span>Mute All Audio</span>
+            <span>${t('settings.muteAll')}</span>
           </label>
         </div>
       </div>
@@ -424,6 +664,15 @@ export class UIManager {
 
     backdrop.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const langBtn = target.closest<HTMLButtonElement>('[data-modal-lang]');
+      if (langBtn) {
+        const nextLang = langBtn.dataset.modalLang as GameLanguage;
+        state.language = nextLang;
+        setLanguage(nextLang);
+        backdrop.remove();
+        this.showMenuSettingsModal();
+        return;
+      }
       if (target === backdrop || target.closest('[data-close]')) {
         backdrop.remove();
       }
@@ -438,15 +687,14 @@ export class UIManager {
     backdrop.innerHTML = `
       <div class="modal-box modal-box-sm">
         <div class="panel-header">
-          <div class="panel-title">Credits</div>
+          <div class="panel-title">${t('menu.credits')}</div>
           <button class="panel-close-btn" data-close="true">X</button>
         </div>
         <div class="panel-body">
-          <div class="item-title" style="color:var(--accent-cyan);">HASHROOM: Mining Tycoon</div>
-          <p class="item-desc">Built with TypeScript, Phaser 3, procedural pixel art, and Web Audio chiptune synthesis.</p>
-          <p class="item-desc">Manage hardware, electricity, cooling, crypto markets, and survival to build the ultimate mining empire.</p>
+          <div class="item-title" style="color:var(--accent-cyan);">${t('menu.creditsTitle')}</div>
+          <p class="item-desc">${t('menu.creditsBody')}</p>
           <div style="display:flex; justify-content:flex-end;">
-            <button class="btn btn-primary" data-close="true">Close</button>
+            <button class="btn btn-primary" data-close="true">${t('common.close')}</button>
           </div>
         </div>
       </div>
@@ -484,9 +732,8 @@ export class UIManager {
             <span class="stat-pill">🍖 Hunger +${payload.hungerRestored}%</span>
             <span class="stat-pill">❤ Health +${payload.healthRestored}%</span>
           </div>
-          <p class="item-desc">Remember to buy and eat food regularly to stay healthy.</p>
           <div style="display:flex; justify-content:flex-end;">
-            <button class="btn btn-primary" data-close="true">Back to Work</button>
+            <button class="btn btn-primary" data-close="true">${t('common.close')}</button>
           </div>
         </div>
       </div>

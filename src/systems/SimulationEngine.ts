@@ -5,10 +5,14 @@ import type { GameState } from '../types/game';
 import { checkAchievements } from './AchievementSystem';
 import { checkOverdueBills, generateMonthlyBill } from './BillingSystem';
 import { tickElectricity } from './ElectricitySystem';
+import { tickEmployees } from './EmployeeSystem';
 import { tickHunger } from './HungerSystem';
 import { tickMarket } from './MarketSystem';
 import { tickMining } from './MiningSystem';
+import { processMonthlyPayroll } from './PayrollSystem';
+import { recomputePlayerLevel } from './PropertySystem';
 import { tickTemperature } from './TemperatureSystem';
+import { tickTraderRecruitmentTimer, tickTraders } from './TraderSystem';
 
 const HOURS_PER_10_MIN_TICK = 1 / 6;
 const accumulatorByState = new WeakMap<GameState, number>();
@@ -26,6 +30,10 @@ export function stepSimulation(
   state.stats.totalRealSecondsPlayed += realDeltaSeconds;
 
   if (state.time.speed === 0) return;
+
+  // Trader recruitment 5-minute active gameplay timer pauses when game is paused,
+  // and runs in real active gameplay seconds.
+  const recruitmentRefreshed = tickTraderRecruitmentTimer(state, realDeltaSeconds);
 
   const prevAccum = accumulatorByState.get(state) ?? 0;
   let accum = prevAccum + realDeltaSeconds * state.time.speed;
@@ -46,6 +54,7 @@ export function stepSimulation(
 
     if (monthChanged) {
       generateMonthlyBill(state, prevMonth, prevYear);
+      processMonthlyPayroll(state, time.month, time.year);
     }
 
     if (dayChanged) {
@@ -58,6 +67,9 @@ export function stepSimulation(
     tickMining(state, HOURS_PER_10_MIN_TICK);
     tickHunger(state, HOURS_PER_10_MIN_TICK);
     tickMarket(state, HOURS_PER_10_MIN_TICK, true);
+    tickEmployees(state, HOURS_PER_10_MIN_TICK);
+    tickTraders(state);
+    recomputePlayerLevel(state);
     checkAchievements(state);
 
     eventBus.emit('time:tick', state.time);
@@ -65,7 +77,7 @@ export function stepSimulation(
 
   accumulatorByState.set(state, accum);
 
-  if (ticked) {
+  if (ticked || recruitmentRefreshed) {
     eventBus.emit('state:changed', state);
   }
 }

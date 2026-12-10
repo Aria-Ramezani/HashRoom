@@ -13,7 +13,9 @@ import {
   toggleMachine,
 } from '../systems/MiningSystem';
 import { pushNotification } from '../systems/NotificationSystem';
+import { quoteMachineResale, sellMachine } from '../systems/SellingSystem';
 import { getTemperatureEfficiencyMultiplier } from '../systems/TemperatureSystem';
+import { t } from '../i18n';
 import type { CryptoId, FloorInstance, GameState } from '../types/game';
 import {
   createSpriteImg,
@@ -22,6 +24,7 @@ import {
   formatNumber,
   formatUsd,
   formatWatts,
+  showConfirmDialog,
 } from './utils';
 
 export class MiningPanel {
@@ -74,6 +77,25 @@ export class MiningPanel {
         eventBus.emit('sound:play', { key: 'error' });
         pushNotification(state, 'Repair Failed', res.error ?? 'Unable to repair.', 'danger');
       }
+    } else if (action === 'sell') {
+      const m = state.machinesById[machineId];
+      const def = m ? MACHINE_MAP[m.definitionId] : undefined;
+      const quote = quoteMachineResale(state, machineId);
+      if (!quote) return;
+      showConfirmDialog({
+        title: t('selling.confirmSellTitle'),
+        message: `${t('selling.confirmSellMsg', {
+          name: def?.name ?? 'Machine',
+          price: formatUsd(quote.salePrice),
+          discount: Math.round(quote.depreciationRate * 100),
+        })} (${t('selling.condition')}: ${Math.round(quote.conditionPct)}%, ${t('selling.operatingHours')}: ${quote.operatingHours.toFixed(1)}h, ${t('selling.repairsCount')}: ${quote.repairsCount})`,
+        confirmLabel: `${t('common.sell')} (${formatUsd(quote.salePrice)})`,
+        danger: true,
+        onConfirm: () => {
+          sellMachine(state, machineId);
+          eventBus.emit('state:changed', state);
+        },
+      });
     }
   };
 
@@ -270,6 +292,9 @@ export class MiningPanel {
                 </button>
                 <button class="btn btn-sm btn-primary" data-action="repair" data-machine-id="${m.instanceId}" ${needsRepair ? '' : 'disabled'}>
                   Repair
+                </button>
+                <button class="btn btn-sm btn-danger" data-action="sell" data-machine-id="${m.instanceId}">
+                  ${t('common.sell')}
                 </button>
               </div>
             </div>

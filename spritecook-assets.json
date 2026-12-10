@@ -1,0 +1,130 @@
+{
+  "account": {
+    "handle": "creamed_revenue_undesired",
+    "initial_credits": 40,
+    "total_spent_credits": 40,
+    "remaining_credits": 0
+  },
+  "characters": {
+    "technician": {
+      "role": "technician",
+      "perspective": "isometric",
+      "assets": [
+        {
+          "id": "technician_base",
+          "file": "src/assets/generated/spritecook/characters/technician/technician_base.png",
+          "asset_id": "22bcd3aa-c288-460c-8291-1c0af2bce27c",
+          "sha12": "c35e2dfe5ad6",
+          "frame_count": 1,
+          "frame_width": 80,
+          "frame_height": 112,
+          "fps": 1,
+          "anchor": { "x": 0.5, "y": 0.9732 },
+          "world_scale": 0.52,
+          "credits_spent": 0,
+          "label": "HASHROOM IT Technician Base (extracted from reference & uploaded)"
+        },
+        {
+          "id": "technician_back",
+          "file": "src/assets/generated/spritecook/characters/technician/technician_back.png",
+          "asset_id": null,
+          "sha12": "bc0f2c4226b0",
+          "frame_count": 1,
+          "frame_width": 48,
+          "frame_height": 64,
+          "fps": 1,
+          "anchor": { "x": 0.5, "y": 0.96875 },
+          "world_scale": 0.94,
+          "credits_spent": 0,
+          "label": "HASHROOM IT Technician Back View (extracted from official sheet)"
+        },
+        {
+          "id": "technician_walk",
+          "file": "src/assets/generated/spritecook/characters/technician/technician_walk.png",
+          "asset_id": "988718bf-0842-4717-bfb8-db97e4636b4e",
+          "animation_run_id": "e1e0d640-07a8-4abd-a8bd-f8f2222a872b",
+          "model": "pixel-engine-v1.1",
+          "sha12": "27c903c7aa72",
+          "frame_count": 8,
+          "frame_width": 120,
+          "frame_height": 120,
+          "fps": 8,
+          "anchor": { "x": 0.5, "y": 0.9833 },
+          "world_scale": 0.52,
+          "credits_spent": 20,
+          "label": "HASHROOM Technician Walk (8f)"
+        },
+        {
+          "id": "technician_repair",
+          "file": "src/assets/generated/spritecook/characters/technician/technician_repair.png",
+          "asset_id": "4f754e5e-2239-42d4-9138-26f43715b29b",
+          "animation_run_id": "e1e0d640-07a8-4abd-a8bd-f8f2222a872b",
+          "model": "pixel-engine-v1.1",
+          "sha12": "adc3bb37d908",
+          "frame_count": 8,
+          "frame_width": 120,
+          "frame_height": 120,
+          "fps": 8,
+          "anchor": { "x": 0.5, "y": 0.9833 },
+          "world_scale": 0.52,
+          "credits_spent": 14,
+          "label": "HASHROOM Technician Repair (8f)"
+        }
+      ]
+    },
+    "trader": {
+      "role": "trader",
+      "perspective": "isometric",
+      "assets": [
+        {
+          "id": "trader_static",
+          "file": "src/assets/generated/spritecook/characters/trader/trader.png",
+          "asset_id": null,
+          "sha12": "8ff7badc5f5d",
+          "frame_count": 1,
+          "frame_width": 48,
+          "frame_height": 64,
+          "fps": 1,
+          "anchor": { "x": 0.5, "y": 0.96875 },
+          "world_scale": 0.94,
+          "credits_spent": 0,
+          "label": "HASHROOM Cap-Wearing Trader Static (extracted from official sheet)"
+        }
+      ]
+    },
+    "manager": {
+      "role": "manager",
+      "perspective": "isometric",
+      "assets": [
+        {
+          "id": "manager_static",
+          "file": "src/assets/generated/spritecook/characters/manager/manager.png",
+          "asset_id": "13d7ac45-b2d4-4fbd-8e86-b8a58ac6231b",
+          "job_id": "ccb2ffe8-05e2-4959-b33c-9108f2efcab3",
+          "model": "pixel-engine-image-v1",
+          "sha12": "dc53dfa57ecc",
+          "frame_count": 1,
+          "frame_width": 48,
+          "frame_height": 64,
+          "fps": 1,
+          "anchor": { "x": 0.5, "y": 0.9844 },
+          "world_scale": 0.88,
+          "credits_spent": 6,
+          "label": "HASHROOM Business Manager Static"
+        },
+        {
+          "id": "manager_portrait",
+          "file": "src/assets/generated/spritecook/characters/manager/manager_portrait.png",
+          "asset_id": "13d7ac45-b2d4-4fbd-8e86-b8a58ac6231b",
+          "sha12": "79efb17aca0b",
+          "frame_count": 1,
+          "frame_width": 64,
+          "frame_height": 64,
+          "fps": 1,
+          "credits_spent": 0,
+          "label": "HASHROOM Business Manager UI Portrait"
+        }
+      ]
+    }
+  }
+}

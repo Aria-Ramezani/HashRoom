@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { eventBus } from '../game/EventBus';
+import { CHARACTER_ANCHOR_X, CHARACTER_ANCHOR_Y, getCharacterSpriteKey } from '../graphics/CharacterSprites';
 
 interface DustMote {
   rect: Phaser.GameObjects.Rectangle;
@@ -22,6 +23,7 @@ export class MainMenuScene extends Phaser.Scene {
   private vignetteOverlay?: Phaser.GameObjects.Rectangle;
   private dustMotes: DustMote[] = [];
   private ledGlows: LedGlow[] = [];
+  private menuSprites: { sprite: Phaser.GameObjects.Sprite; normX: number; normY: number }[] = [];
   private unsubGameStart?: () => void;
 
   constructor() {
@@ -39,6 +41,7 @@ export class MainMenuScene extends Phaser.Scene {
       .setOrigin(0, 0);
 
     this.createLedGlows();
+    this.createCharacterMascots();
     this.createDustMotes();
     this.layoutBackground(this.scale.width, this.scale.height);
 
@@ -138,6 +141,32 @@ export class MainMenuScene extends Phaser.Scene {
     for (const led of this.ledGlows) {
       led.rect.setPosition(bgLeft + led.normX * bgW, bgTop + led.normY * bgH);
       led.rect.setScale(Math.max(1, scale * 0.35));
+    }
+
+    for (const ms of this.menuSprites) {
+      ms.sprite.setPosition(bgLeft + ms.normX * bgW, bgTop + ms.normY * bgH);
+      ms.sprite.setScale(Math.max(1, scale * 0.42));
+    }
+  }
+
+  private createCharacterMascots(): void {
+    this.menuSprites = [];
+    const setups: Array<{ variant: 'it_tech' | 'cap_worker'; anim: string; normX: number; normY: number }> = [
+      { variant: 'it_tech', anim: 'work_front', normX: 0.74, normY: 0.82 },
+      { variant: 'cap_worker', anim: 'idle_left', normX: 0.86, normY: 0.85 },
+    ];
+    for (const s of setups) {
+      const key = getCharacterSpriteKey(s.variant);
+      if (!this.textures.exists(key)) continue;
+      const sprite = this.add
+        .sprite(0, 0, key, 0)
+        .setOrigin(CHARACTER_ANCHOR_X, CHARACTER_ANCHOR_Y)
+        .setDepth(10);
+      const animKey = `${key}_${s.anim}`;
+      if (this.anims.exists(animKey)) {
+        sprite.play(animKey);
+      }
+      this.menuSprites.push({ sprite, normX: s.normX, normY: s.normY });
     }
   }
 

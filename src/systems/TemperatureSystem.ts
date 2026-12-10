@@ -3,15 +3,25 @@ import { COOLING_MAP } from '../data/cooling';
 import { FLOOR_MAP, ROOM_UPGRADE_MAP } from '../data/floors';
 import { MACHINE_MAP } from '../data/machines';
 import type { GameState } from '../types/game';
+import { getAllOwnedFloors } from './PropertySystem';
+
+/**
+ * Simulated outdoor temperature (°C) varying smoothly by time of day.
+ */
+export function getSimulatedOutdoorTemp(hour: number, minute: number): number {
+  const h = hour + minute / 60;
+  return 21 + 5 * Math.sin(((h - 8) / 24) * Math.PI * 2);
+}
 
 /**
  * Updates each floor's temperature smoothly toward its thermal equilibrium
- * based on active machines, active cooling units, ambient temp, and room upgrades.
+ * based on active machines, active cooling units, room size, outdoor temp, ambient temp, and room upgrades.
  */
 export function tickTemperature(state: GameState, hoursElapsed: number): void {
   const powerOnline = state.electricity.status === 'ONLINE';
+  const outdoorTemp = getSimulatedOutdoorTemp(state.time.hour, state.time.minute);
 
-  for (const floor of state.floors) {
+  for (const floor of getAllOwnedFloors(state)) {
     const floorDef = FLOOR_MAP[floor.definitionId];
     const baseAmbient = floorDef
       ? floorDef.ambientTemp
@@ -29,7 +39,9 @@ export function tickTemperature(state: GameState, hoursElapsed: number): void {
       }
     }
 
-    const ambient = Math.max(10, baseAmbient - insulationBonus);
+    // Outdoor temp nudges ambient slightly (mitigated by insulation)
+    const outdoorInfluence = (outdoorTemp - baseAmbient) * Math.max(0.05, 0.25 - insulationBonus * 0.04);
+    const ambient = Math.max(10, baseAmbient + outdoorInfluence - insulationBonus);
 
     let totalHeat = 0;
     let totalCooling = ventilationBonus;
@@ -55,10 +67,14 @@ export function tickTemperature(state: GameState, hoursElapsed: number): void {
       }
     }
 
+    // Larger rooms disperse heat better than cramped rooms (baseline 96 tiles = 12x8)
+    const roomArea = Math.max(24, floor.width * floor.height);
+    const sizeDissipationFactor = Math.max(0.65, Math.min(1.2, Math.sqrt(96 / roomArea)));
+
     const netHeat = Math.max(0, totalHeat - totalCooling);
     const equilibriumTemp = Math.min(
       TEMPERATURE_CONFIG.maxRoomTemp,
-      Math.max(ambient, ambient + netHeat * 0.75),
+      Math.max(ambient, ambient + netHeat * 0.75 * sizeDissipationFactor),
     );
 
     const alpha = Math.min(

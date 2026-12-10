@@ -49,6 +49,46 @@ function extractExtraState(state: GameState): Record<string, unknown> {
       extra[key] = value;
     }
   }
+  // Preserve extended per-floor, per-object, and per-machine metadata cleanly across SQLite roundtrips
+  extra.__floorMeta = Object.fromEntries(
+    state.floors.map((f) => [
+      f.instanceId,
+      {
+        floorStyleId: f.floorStyleId,
+        wallpaperStyleId: f.wallpaperStyleId,
+      },
+    ]),
+  );
+  extra.__objectMeta = Object.fromEntries(
+    state.floors.flatMap((f) =>
+      f.objects.map((o) => [
+        o.instanceId,
+        {
+          assignedEmployeeId: o.assignedEmployeeId,
+          wallSide: o.wallSide,
+          wallU: o.wallU,
+          wallZ: o.wallZ,
+          purchasedPrice: o.purchasedPrice,
+          purchasedAtMinutes: o.purchasedAtMinutes,
+          operatingHours: o.operatingHours,
+          repairsCount: o.repairsCount,
+        },
+      ]),
+    ),
+  );
+  extra.__machineMeta = Object.fromEntries(
+    Object.values(state.machinesById).map((m) => [
+      m.instanceId,
+      {
+        poolFeeRate: m.poolFeeRate,
+        overheated: m.overheated,
+        purchasedPrice: m.purchasedPrice,
+        purchasedAtMinutes: m.purchasedAtMinutes,
+        operatingHours: m.operatingHours,
+        repairsCount: m.repairsCount,
+      },
+    ]),
+  );
   return extra;
 }
 
@@ -298,6 +338,26 @@ export class GameSaveRepository {
       });
     }
 
+    const activeProp =
+      state.properties?.find((p) => p.instanceId === state.activePropertyId) ??
+      state.properties?.[0];
+
+    statements.push({
+      sql: `INSERT OR REPLACE INTO save_slot_metadata (
+        save_slot_id, property_name, player_level, real_seconds_played,
+        machines_count, employees_count, language
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      bind: [
+        slotId,
+        activeProp?.name ?? 'Starter House',
+        state.playerLevel ?? 1,
+        state.stats.totalRealSecondsPlayed ?? 0,
+        Object.keys(state.machinesById).length,
+        state.employees?.length ?? 0,
+        state.language ?? 'en',
+      ],
+    });
+
     await this.engine.transaction(statements);
   }
 
@@ -473,9 +533,38 @@ export class GameSaveRepository {
       string,
       unknown
     >;
+    const floorMetaMap = (extra.__floorMeta ?? {}) as Record<string, { floorStyleId?: string; wallpaperStyleId?: string }>;
+    const objectMetaMap = (extra.__objectMeta ?? {}) as Record<string, Partial<PlacedObject>>;
+    const machineMetaMap = (extra.__machineMeta ?? {}) as Record<string, Partial<MachineInstance>>;
+
+    for (const f of floors) {
+      const fMeta = floorMetaMap[f.instanceId];
+      if (fMeta) {
+        f.floorStyleId = fMeta.floorStyleId;
+        f.wallpaperStyleId = fMeta.wallpaperStyleId;
+      }
+      for (const obj of f.objects) {
+        const oMeta = objectMetaMap[obj.instanceId];
+        if (oMeta) {
+          Object.assign(obj, oMeta);
+        }
+      }
+    }
+
+    for (const m of Object.values(machinesById)) {
+      const mMeta = machineMetaMap[m.instanceId];
+      if (mMeta) {
+        Object.assign(m, mMeta);
+      }
+    }
+
+    const cleanExtra = { ...extra };
+    delete cleanExtra.__floorMeta;
+    delete cleanExtra.__objectMeta;
+    delete cleanExtra.__machineMeta;
 
     const rawState: Record<string, unknown> = {
-      ...extra,
+      ...cleanExtra,
       version: Number(saveRow.version),
       cash: Number(player.cash),
       hunger: Number(player.hunger),
@@ -520,6 +609,7 @@ export class GameSaveRepository {
 
   public async deleteSave(slotId: string): Promise<void> {
     await this.engine.transaction([
+      { sql: `DELETE FROM save_slot_metadata WHERE save_slot_id = ?`, bind: [slotId] },
       { sql: `DELETE FROM placed_objects WHERE save_slot_id = ?`, bind: [slotId] },
       { sql: `DELETE FROM floors WHERE save_slot_id = ?`, bind: [slotId] },
       { sql: `DELETE FROM machine_instances WHERE save_slot_id = ?`, bind: [slotId] },
@@ -534,6 +624,16 @@ export class GameSaveRepository {
     ]);
   }
 
+  public async renameSlot(slotId: string, newLabel: string): Promise<boolean> {
+    const trimmed = newLabel.trim();
+    if (!trimmed) return false;
+    const changes = await this.engine.exec(
+      `UPDATE game_saves SET label = ? WHERE slot_id = ?`,
+      [trimmed, slotId],
+    );
+    return changes > 0;
+  }
+
   public async listSlots(includeBackups = true): Promise<SaveSlotSummary[]> {
     const saveRows = await this.engine.query<SqlRow>(
       `SELECT slot_id, label, is_backup, version, updated_at FROM game_saves ORDER BY updated_at DESC`,
@@ -545,7 +645,7 @@ export class GameSaveRepository {
       if (!includeBackups && isBackup) continue;
 
       const slotId = String(row.slot_id);
-      const [playerRows, clockRows] = await Promise.all([
+      const [playerRows, clockRows, metaRows] = await Promise.all([
         this.engine.query<SqlRow>(
           `SELECT cash FROM players WHERE save_slot_id = ? LIMIT 1`,
           [slotId],
@@ -554,8 +654,13 @@ export class GameSaveRepository {
           `SELECT day, month, year, total_minutes FROM game_clock WHERE save_slot_id = ? LIMIT 1`,
           [slotId],
         ),
+        this.engine.query<SqlRow>(
+          `SELECT property_name, player_level, real_seconds_played, machines_count, employees_count, language FROM save_slot_metadata WHERE save_slot_id = ? LIMIT 1`,
+          [slotId],
+        ),
       ]);
 
+      const meta = metaRows[0];
       summaries.push({
         slotId,
         label: String(row.label),
@@ -567,6 +672,12 @@ export class GameSaveRepository {
         year: Number(clockRows[0]?.year ?? 1),
         totalMinutes: Number(clockRows[0]?.total_minutes ?? 0),
         updatedAt: String(row.updated_at),
+        propertyName: meta ? String(meta.property_name) : undefined,
+        playerLevel: meta ? Number(meta.player_level) : undefined,
+        realSecondsPlayed: meta ? Number(meta.real_seconds_played) : undefined,
+        machinesCount: meta ? Number(meta.machines_count) : undefined,
+        employeesCount: meta ? Number(meta.employees_count) : undefined,
+        language: meta ? (String(meta.language) as 'en' | 'fa') : undefined,
       });
     }
 

@@ -118,8 +118,9 @@ export class DatabaseService {
   private initialized = false;
   private schemaVersion = 0;
   private lastSavedAt: string | null = null;
-  private cachedState: GameState | null = null;
-  private cachedHasSave = false;
+  private cachedBySlot = new Map<string, GameState | null>();
+  private cachedHasSaveBySlot = new Map<string, boolean>();
+  private activeCacheSlotId = DEFAULT_SAVE_SLOT;
 
   public saves: GameSaveRepository;
   public transactions: TransactionRepository;
@@ -172,8 +173,9 @@ export class DatabaseService {
     try {
       const existing = await this.saves.loadFullState(slotId);
       if (existing) {
-        this.cachedState = existing;
-        this.cachedHasSave = true;
+        this.activeCacheSlotId = slotId;
+        this.cachedBySlot.set(slotId, existing);
+        this.cachedHasSaveBySlot.set(slotId, true);
       }
     } catch {
       // Ignore cache hydration errors on init
@@ -192,17 +194,22 @@ export class DatabaseService {
     };
   }
 
-  public getCachedState(): GameState | null {
-    return this.cachedState;
+  public getCachedState(slotId = this.activeCacheSlotId): GameState | null {
+    return this.cachedBySlot.get(slotId) ?? null;
   }
 
-  public setCachedState(state: GameState | null): void {
-    this.cachedState = state;
-    this.cachedHasSave = state !== null;
+  public setCachedState(state: GameState | null, slotId = this.activeCacheSlotId): void {
+    this.activeCacheSlotId = slotId;
+    this.cachedBySlot.set(slotId, state);
+    this.cachedHasSaveBySlot.set(slotId, state !== null);
   }
 
-  public hasCachedSave(): boolean {
-    return this.cachedHasSave;
+  public hasCachedSave(slotId = this.activeCacheSlotId): boolean {
+    if (this.cachedHasSaveBySlot.get(slotId)) return true;
+    for (const has of this.cachedHasSaveBySlot.values()) {
+      if (has) return true;
+    }
+    return false;
   }
 
   public async saveGameState(
@@ -213,9 +220,10 @@ export class DatabaseService {
     await this.init(slotId);
     await this.saves.saveFullState(slotId, state, options);
     this.lastSavedAt = new Date().toISOString();
-    if (slotId === DEFAULT_SAVE_SLOT && !options?.isBackup) {
-      this.cachedState = state;
-      this.cachedHasSave = true;
+    if (!options?.isBackup) {
+      this.activeCacheSlotId = slotId;
+      this.cachedBySlot.set(slotId, state);
+      this.cachedHasSaveBySlot.set(slotId, true);
     }
   }
 
@@ -224,29 +232,29 @@ export class DatabaseService {
   ): Promise<GameState | null> {
     await this.init(slotId);
     const loaded = await this.saves.loadFullState(slotId);
-    if (slotId === DEFAULT_SAVE_SLOT) {
-      this.cachedState = loaded;
-      this.cachedHasSave = loaded !== null;
-    }
+    this.activeCacheSlotId = slotId;
+    this.cachedBySlot.set(slotId, loaded);
+    this.cachedHasSaveBySlot.set(slotId, loaded !== null);
     return loaded;
   }
 
   public async hasSavedGame(slotId = DEFAULT_SAVE_SLOT): Promise<boolean> {
     await this.init(slotId);
     const exists = await this.saves.hasSave(slotId);
-    if (slotId === DEFAULT_SAVE_SLOT) {
-      this.cachedHasSave = exists;
-    }
+    this.cachedHasSaveBySlot.set(slotId, exists);
     return exists;
   }
 
   public async deleteSave(slotId = DEFAULT_SAVE_SLOT): Promise<void> {
     await this.init(slotId);
     await this.saves.deleteSave(slotId);
-    if (slotId === DEFAULT_SAVE_SLOT) {
-      this.cachedState = null;
-      this.cachedHasSave = false;
-    }
+    this.cachedBySlot.delete(slotId);
+    this.cachedHasSaveBySlot.set(slotId, false);
+  }
+
+  public async renameSaveSlot(slotId: string, newLabel: string): Promise<boolean> {
+    await this.init(slotId);
+    return this.saves.renameSlot(slotId, newLabel);
   }
 
   public async listSaveSlots(
@@ -271,9 +279,8 @@ export class DatabaseService {
   ): Promise<GameState | null> {
     await this.init(targetSlotId);
     const restored = await this.saves.restoreBackup(backupSlotId, targetSlotId);
-    if (restored && targetSlotId === DEFAULT_SAVE_SLOT) {
-      this.cachedState = restored;
-      this.cachedHasSave = true;
+    if (restored) {
+      this.setCachedState(restored, targetSlotId);
     }
     return restored;
   }
@@ -347,8 +354,8 @@ export class DatabaseService {
   public async close(): Promise<void> {
     await this.engine.close();
     this.initialized = false;
-    this.cachedState = null;
-    this.cachedHasSave = false;
+    this.cachedBySlot.clear();
+    this.cachedHasSaveBySlot.clear();
   }
 }
 

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { registerExpansionIsoSprites } from './ExpansionIsoSprites';
 
 export const ISO_TILE_W = 48;
 export const ISO_TILE_H = 24;
@@ -9,8 +10,9 @@ export interface IsoAnchor {
 }
 
 export const ISO_SPRITE_ANCHORS: Record<string, IsoAnchor> = {};
+export const ISO_CANVAS_CACHE = new Map<string, HTMLCanvasElement>();
 
-function createCanvas(width: number, height: number): {
+export function createCanvas(width: number, height: number): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
 } {
@@ -25,12 +27,12 @@ function createCanvas(width: number, height: number): {
   return { canvas, ctx };
 }
 
-function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+export function px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
 }
 
-function rect(
+export function rect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -42,7 +44,7 @@ function rect(
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-function drawPixelLine(
+export function drawPixelLine(
   ctx: CanvasRenderingContext2D,
   x0: number,
   y0: number,
@@ -211,7 +213,7 @@ export function drawIsoBox(
 }
 
 /** Helper: fills an arbitrary 4-vertex polygon/parallelogram using crisp scanlines */
-function fillQuad(
+export function fillQuad(
   ctx: CanvasRenderingContext2D,
   verts: { x: number; y: number }[],
   fillColor: string,
@@ -259,7 +261,7 @@ function fillQuad(
 }
 
 /** Helper: converts footprint (gxOffset, gyOffset, zOffset) relative to front vertex (fx, fy) */
-function isoPt(
+export function isoPt(
   fx: number,
   fy: number,
   wx: number,
@@ -277,7 +279,7 @@ function isoPt(
   };
 }
 
-function registerSprite(
+export function registerSprite(
   scene: Phaser.Scene,
   key: string,
   canvas: HTMLCanvasElement,
@@ -285,6 +287,7 @@ function registerSprite(
   ay: number
 ): void {
   ISO_SPRITE_ANCHORS[key] = { ax, ay };
+  ISO_CANVAS_CACHE.set(key, canvas);
   if (!scene.textures.exists(key)) {
     const tex = scene.textures.addCanvas(key, canvas);
     if (tex) {
@@ -293,10 +296,11 @@ function registerSprite(
   }
 }
 
-function createFootprintCanvas(
+export function createFootprintCanvas(
   wx: number,
   wy: number,
-  height: number
+  height: number,
+  maxZ = 0
 ): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -305,11 +309,13 @@ function createFootprintCanvas(
   ax: number;
   ay: number;
 } {
-  const w = (wx + wy) * 24 + 4;
-  const h = height;
+  const w = Math.ceil((wx + wy) * 24) + 8;
+  // Ensure top diamond + max vertical height + padding NEVER clips at y < 0
+  const minSafeHeight = Math.ceil((wx + wy) * 12) + maxZ + 8;
+  const h = Math.max(height, minSafeHeight);
   const { canvas, ctx } = createCanvas(w, h);
-  const fx = 2 + wx * 24;
-  const fy = h - 2;
+  const fx = 4 + Math.round(wx * 24);
+  const fy = h - 3;
   const centerX = fx - (wx - wy) * 12;
   const centerY = fy - (wx + wy) * 6;
   return {
@@ -436,7 +442,8 @@ function genIsoTileDatacenter(variant: 'a' | 'b'): HTMLCanvasElement {
 // ============================================================================
 
 function genIsoRackBasic(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 58);
+  // Top cap shelf reaches z = 37 -> maxZ = 40 guarantees zero top-corner clipping!
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 68, 40);
 
   // Base plinth (z = 0..4)
   drawIsoBox(ctx, fx, fy, 1, 1, 4, '#2d3545', '#212734', '#181d28', '#0d1017');
@@ -473,7 +480,8 @@ function genIsoRackBasic(): { canvas: HTMLCanvasElement; ax: number; ay: number 
 }
 
 function genIsoRackStandard(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 72);
+  // Top fan canopy reaches z = 48 -> maxZ = 56
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 92, 56);
 
   // Base plinth (z = 0..4)
   drawIsoBox(ctx, fx, fy, 2, 1, 4, '#364152', '#262f3d', '#1c232e', '#0d1118');
@@ -533,7 +541,8 @@ function genIsoRackStandard(): { canvas: HTMLCanvasElement; ax: number; ay: numb
 }
 
 function genIsoRackIndustrial(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 2, 88);
+  // 2x2 footprint + top exhaust reaches z = 50 -> maxZ = 54
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 2, 108, 54);
 
   // Heavy-duty 2x2 base plinth (z = 0..5)
   drawIsoBox(ctx, fx, fy, 2, 2, 5, '#334155', '#242e3d', '#19202b', '#0a0e14');
@@ -677,7 +686,7 @@ function genIsoCoolFan(): { canvas: HTMLCanvasElement; ax: number; ay: number } 
 }
 
 function genIsoCoolAc(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 64);
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 74, 32);
 
   // Sleek white/slate AC unit
   drawIsoBox(ctx, fx, fy, 2, 1, 28, '#e2e8f0', '#cbd5e1', '#94a3b8', '#334155');
@@ -705,7 +714,7 @@ function genIsoCoolAc(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
 }
 
 function genIsoCoolAdvanced(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 2, 84);
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 2, 94, 40);
 
   // Industrial liquid-chiller cabinet
   drawIsoBox(ctx, fx, fy, 2, 2, 36, '#475569', '#334155', '#1e293b', '#0f172a');
@@ -741,7 +750,7 @@ function genIsoCoolAdvanced(): { canvas: HTMLCanvasElement; ax: number; ay: numb
 // ============================================================================
 
 function genIsoDecoDesk(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 60);
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(2, 1, 72, 34);
 
   // Desk legs
   for (const [gx, gy] of [
@@ -813,21 +822,41 @@ function genIsoDecoDesk(): { canvas: HTMLCanvasElement; ax: number; ay: number }
 }
 
 function genIsoDecoChair(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 52);
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 58, 34);
 
-  // Base star legs
+  // Base 4-star caster legs
   const c = isoPt(fx, fy, 1, 1, 0.5, 0.5, 0);
-  drawIsoDiamond(ctx, c.x, c.y, 16, 8, '#1e293b', '#0f172a');
-  rect(ctx, c.x - 1, c.y - 8, 2, 8, '#475569');
+  drawPixelLine(ctx, c.x - 6, c.y, c.x + 6, c.y, '#0f172a');
+  drawPixelLine(ctx, c.x, c.y - 3, c.x, c.y + 3, '#0f172a');
+  drawIsoDiamond(ctx, c.x, c.y, 12, 6, '#1e293b', '#0f172a');
+  rect(ctx, c.x - 1, c.y - 8, 2, 8, '#64748b');
 
-  // Seat cushion
-  drawIsoBox(ctx, fx - 4, fy - 8, 0.6, 0.6, 4, '#334155', '#1e293b', '#0f172a', '#090d16');
+  // Isometric seat cushion centered cleanly over base
+  const seatPos = isoPt(fx, fy, 1, 1, 0.8, 0.8, 7);
+  drawIsoBox(ctx, seatPos.x, seatPos.y, 0.55, 0.55, 3, '#3b4a62', '#263244', '#161e2b', '#090d16');
 
-  // High ergonomic backrest with cyan accent
-  const back = isoPt(fx, fy, 1, 1, 0.3, 0.3, 12);
-  rect(ctx, back.x - 5, back.y - 16, 10, 16, '#1e293b');
-  rect(ctx, back.x - 4, back.y - 15, 8, 14, '#334155');
-  rect(ctx, back.x - 2, back.y - 13, 4, 2, '#00e5ff');
+  // Armrests
+  const armL = isoPt(fx, fy, 1, 1, 0.28, 0.72, 10);
+  const armR = isoPt(fx, fy, 1, 1, 0.72, 0.28, 10);
+  rect(ctx, armL.x - 1, armL.y - 4, 2, 5, '#1e293b');
+  rect(ctx, armR.x - 1, armR.y - 4, 2, 5, '#1e293b');
+
+  // Isometric ergonomic backrest tilted along back-left edge
+  fillQuad(
+    ctx,
+    [
+      isoPt(fx, fy, 1, 1, 0.28, 0.26, 26),
+      isoPt(fx, fy, 1, 1, 0.72, 0.26, 26),
+      isoPt(fx, fy, 1, 1, 0.72, 0.26, 10),
+      isoPt(fx, fy, 1, 1, 0.28, 0.26, 10),
+    ],
+    '#273447',
+    '#090d16',
+  );
+  // Cyan lumbar/headrest trim
+  const trimA = isoPt(fx, fy, 1, 1, 0.36, 0.28, 23);
+  const trimB = isoPt(fx, fy, 1, 1, 0.64, 0.28, 23);
+  drawPixelLine(ctx, trimA.x, trimA.y, trimB.x, trimB.y, '#00e5ff');
 
   return { canvas, ax, ay };
 }
@@ -875,7 +904,7 @@ function genIsoDecoBoxes(): { canvas: HTMLCanvasElement; ax: number; ay: number 
 }
 
 function genIsoDecoLamp(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 62);
+  const { canvas, ctx, fx, fy, ax, ay } = createFootprintCanvas(1, 1, 74, 48);
 
   // Weighted base
   const base = isoPt(fx, fy, 1, 1, 0.5, 0.5, 0);
@@ -1250,4 +1279,7 @@ export function registerIsometricTextures(scene: Phaser.Scene): void {
   registerSprite(scene, 'iso_shadow_2x1', sh2x1.canvas, sh2x1.ax, sh2x1.ay);
   const sh2x2 = genIsoShadow(2, 2);
   registerSprite(scene, 'iso_shadow_2x2', sh2x2.canvas, sh2x2.ax, sh2x2.ay);
+
+  // 7. Expansion isometric textures (styles, yard, power, workstations, wall items, vehicles)
+  registerExpansionIsoSprites(scene);
 }

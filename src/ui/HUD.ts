@@ -1,12 +1,10 @@
 import { eventBus } from '../game/EventBus';
+import { formatLocalizedDate, getLanguage, t } from '../i18n';
 import { getTotalBusinessValue } from '../systems/MarketSystem';
 import { getMiningSummary } from '../systems/MiningSystem';
 import type { GameSpeed, GameState } from '../types/game';
-import { formatUsd, formatWatts } from './utils';
-
-function pad2(n: number): string {
-  return String(Math.floor(n)).padStart(2, '0');
-}
+import { localizeDigits } from '../utils/numberFormat';
+import { formatUsd, formatUsdTooltip, formatWatts } from './utils';
 
 export class HUD {
   private el: HTMLElement;
@@ -29,25 +27,35 @@ export class HUD {
   }
 
   public render(state: GameState): void {
+    const lang = getLanguage();
     const activeFloor =
       state.floors.find((f) => f.instanceId === state.activeFloorId) ?? state.floors[0];
     const mining = getMiningSummary(state);
     const netWorth = getTotalBusinessValue(state);
     const { time, electricity } = state;
 
-    const dateText = `Day ${pad2(time.day)}, Mon ${pad2(time.month)}, Yr ${time.year} • ${pad2(time.hour)}:${pad2(time.minute)}`;
+    const dateText = formatLocalizedDate(time, lang);
     const statusClass =
       electricity.status === 'ONLINE'
         ? 'badge-green'
-        : electricity.status === 'OVERLOADED'
+        : electricity.status === 'OVERLOADED' || electricity.status === 'SHORTAGE'
           ? 'badge-amber'
           : 'badge-red';
     const statusLed =
       electricity.status === 'ONLINE'
         ? 'led-green'
-        : electricity.status === 'OVERLOADED'
+        : electricity.status === 'OVERLOADED' || electricity.status === 'SHORTAGE'
           ? 'led-amber'
           : 'led-red';
+
+    const statusLabel =
+      electricity.status === 'ONLINE'
+        ? t('common.online')
+        : electricity.status === 'OVERLOADED'
+          ? t('common.overloaded')
+          : electricity.status === 'SHORTAGE'
+            ? t('common.shortage')
+            : t('common.disconnected');
 
     const temp = activeFloor ? activeFloor.temperature : 22;
     const tempColor =
@@ -56,6 +64,7 @@ export class HUD {
         : temp >= 55
           ? 'var(--accent-amber)'
           : 'var(--accent-cyan)';
+    const tempText = localizeDigits(`${temp.toFixed(1)}°C`, lang);
 
     const hungerPct = Math.max(0, Math.min(100, Math.round(state.hunger)));
     const healthPct = Math.max(0, Math.min(100, Math.round(state.health)));
@@ -74,15 +83,15 @@ export class HUD {
 
     const speeds: { val: GameSpeed; label: string }[] = [
       { val: 0, label: '||' },
-      { val: 1, label: '1x' },
-      { val: 2, label: '2x' },
-      { val: 4, label: '4x' },
+      { val: 1, label: localizeDigits('1x', lang) },
+      { val: 2, label: localizeDigits('2x', lang) },
+      { val: 4, label: localizeDigits('4x', lang) },
     ];
 
     this.el.innerHTML = `
       <div class="hud-group hud-group-time">
         <div class="hud-stat hud-stat-calendar">
-          <span class="hud-stat-label">Calendar</span>
+          <span class="hud-stat-label">${t('hud.calendar')} • ${t('hud.level', { level: state.playerLevel ?? 1 })}</span>
           <span class="hud-stat-value hud-val-cyan">${dateText}</span>
         </div>
         <div class="hud-speed-group">
@@ -97,39 +106,39 @@ export class HUD {
 
       <div class="hud-group hud-group-economy">
         <div class="hud-stat">
-          <span class="hud-stat-label">Cash</span>
-          <span class="hud-stat-value" style="color:var(--accent-green);">${formatUsd(state.cash)}</span>
+          <span class="hud-stat-label">${t('hud.cash')}</span>
+          <span class="hud-stat-value" style="color:var(--accent-green);">${formatUsdTooltip(state.cash)}</span>
         </div>
         <div class="hud-stat">
-          <span class="hud-stat-label">Net Worth</span>
-          <span class="hud-stat-value">${formatUsd(netWorth, 0)}</span>
+          <span class="hud-stat-label">${t('hud.netWorth')}</span>
+          <span class="hud-stat-value">${formatUsdTooltip(netWorth, 0)}</span>
         </div>
         <div class="hud-stat">
-          <span class="hud-stat-label">Est. Rev/Day</span>
-          <span class="hud-stat-value" style="color:var(--accent-amber);">+${formatUsd(mining.estimatedDailyRevenueUsd)}/d</span>
+          <span class="hud-stat-label">${t('hud.estRevDay')}</span>
+          <span class="hud-stat-value" style="color:var(--accent-amber);">+${formatUsd(mining.estimatedDailyRevenueUsd)}${t('common.perDay')}</span>
         </div>
       </div>
 
       <div class="hud-group hud-group-vitals">
         <div class="hud-stat hud-stat-power">
-          <span class="hud-stat-label">Power Load</span>
+          <span class="hud-stat-label">${t('hud.powerLoad')}</span>
           <div class="hud-power-row">
             <span class="hud-stat-value hud-val-compact">${formatWatts(electricity.currentDemandWatts)}/${formatWatts(electricity.capacityWatts)}</span>
-            <span class="badge ${statusClass}"><span class="led-dot ${statusLed}"></span>${electricity.status}</span>
+            <span class="badge ${statusClass}"><span class="led-dot ${statusLed}"></span>${statusLabel}</span>
           </div>
         </div>
         <div class="hud-stat hud-stat-temp">
-          <span class="hud-stat-label">Room Temp</span>
-          <span class="hud-stat-value" style="color:${tempColor};">${temp.toFixed(1)}°C</span>
+          <span class="hud-stat-label">${t('hud.roomTemp')}</span>
+          <span class="hud-stat-value" style="color:${tempColor};">${tempText}</span>
         </div>
         <div class="hud-stat hud-stat-meter">
-          <span class="hud-stat-label">Hunger ${hungerPct}%</span>
+          <span class="hud-stat-label">${t('hud.hunger', { pct: hungerPct })}</span>
           <div class="hud-bar-mini">
             <div class="hud-bar-fill" style="width:${hungerPct}%; background:${hungerColor};"></div>
           </div>
         </div>
         <div class="hud-stat hud-stat-meter">
-          <span class="hud-stat-label">Health ${healthPct}%</span>
+          <span class="hud-stat-label">${t('hud.health', { pct: healthPct })}</span>
           <div class="hud-bar-mini">
             <div class="hud-bar-fill" style="width:${healthPct}%; background:${healthColor};"></div>
           </div>

@@ -24,13 +24,13 @@ describe('SQLite DatabaseService, Migrations, Repositories & Persistence', () =>
   it('initializes schema migrations and reports status accurately', async () => {
     const status = db.getStatus();
     expect(status.initialized).toBe(true);
-    expect(status.schemaVersion).toBe(1);
+    expect(status.schemaVersion).toBe(2);
     expect(status.workerActive).toBe(false);
     expect(status.mode).toBe('fallback');
 
     // Re-initializing is idempotent
     const secondStatus = await db.init(DEFAULT_SAVE_SLOT);
-    expect(secondStatus.schemaVersion).toBe(1);
+    expect(secondStatus.schemaVersion).toBe(2);
   });
 
   it('persists and reloads a full GameState across all normalized tables', async () => {

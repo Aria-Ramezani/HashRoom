@@ -1,10 +1,13 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
+import { initLanguage } from './i18n';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
 import { MainMenuScene } from './scenes/MainMenuScene';
 import { MiningRoomScene } from './scenes/MiningRoomScene';
 import { UIManager } from './ui/UIManager';
+
+initLanguage();
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,

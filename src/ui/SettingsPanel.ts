@@ -1,6 +1,7 @@
 import { audioManager } from '../audio/AudioManager';
 import { eventBus } from '../game/EventBus';
 import { gameController } from '../game/GameController';
+import { getLanguage, setLanguage, t, type GameLanguage } from '../i18n';
 import { pushNotification } from '../systems/NotificationSystem';
 import {
   exportSaveJson,
@@ -8,6 +9,7 @@ import {
   importSaveJson,
 } from '../systems/SaveSystem';
 import type { GameState } from '../types/game';
+import { localizeDigits } from '../utils/numberFormat';
 import { showConfirmDialog } from './utils';
 
 export class SettingsPanel {
@@ -39,12 +41,16 @@ export class SettingsPanel {
       state.audio.musicVolume = Number(input.value);
       audioManager.applySettings(state.audio);
       const label = this.container?.querySelector('#settings-music-label');
-      if (label) label.textContent = `${Math.round(state.audio.musicVolume * 100)}%`;
+      if (label) {
+        label.textContent = `${localizeDigits(String(Math.round(state.audio.musicVolume * 100)), getLanguage())}%`;
+      }
     } else if (input.id === 'settings-sfx-vol') {
       state.audio.sfxVolume = Number(input.value);
       audioManager.applySettings(state.audio);
       const label = this.container?.querySelector('#settings-sfx-label');
-      if (label) label.textContent = `${Math.round(state.audio.sfxVolume * 100)}%`;
+      if (label) {
+        label.textContent = `${localizeDigits(String(Math.round(state.audio.sfxVolume * 100)), getLanguage())}%`;
+      }
     }
   };
 
@@ -65,13 +71,13 @@ export class SettingsPanel {
           gameController.loadState(imported);
           pushNotification(
             gameController.state,
-            'Save Imported',
-            'Your save file was loaded successfully.',
+            t('settings.saveTitle'),
+            t('settings.loadGame'),
             'success',
           );
         } else {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Import Failed', 'Invalid or corrupted save JSON.', 'danger');
+          pushNotification(state, t('common.unknown'), 'Invalid or corrupted save JSON.', 'danger');
         }
       });
     }
@@ -80,7 +86,20 @@ export class SettingsPanel {
   private handleClick = (e: Event): void => {
     const state = this.stateRef;
     if (!state) return;
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-setting-action]');
+    const target = e.target as HTMLElement;
+
+    const langBtn = target.closest<HTMLButtonElement>('[data-set-lang]');
+    if (langBtn) {
+      const lang = langBtn.dataset.setLang as GameLanguage;
+      state.language = lang;
+      setLanguage(lang);
+      eventBus.emit('sound:play', { key: 'click' });
+      eventBus.emit('state:changed', state);
+      this.render(state);
+      return;
+    }
+
+    const btn = target.closest<HTMLButtonElement>('[data-setting-action]');
     if (!btn) return;
     const action = btn.dataset.settingAction;
 
@@ -88,27 +107,27 @@ export class SettingsPanel {
       const ok = gameController.saveNow();
       pushNotification(
         state,
-        ok ? 'Game Saved' : 'Save Failed',
-        ok ? 'Progress saved to local storage.' : 'Could not access local storage.',
+        ok ? t('settings.manualSave') : t('common.unknown'),
+        ok ? t('settings.saveDesc') : 'Could not access storage.',
         ok ? 'success' : 'danger',
       );
       eventBus.emit('sound:play', { key: 'click' });
     } else if (action === 'load') {
       showConfirmDialog({
-        title: 'Load Saved Game',
-        message: 'Load your last saved game? Unsaved progress will be lost.',
-        confirmLabel: 'Load Save',
+        title: t('settings.loadGame'),
+        message: t('menu.confirmOverwriteSlot', { name: t('settings.manageSlots') }),
+        confirmLabel: t('common.load'),
         onConfirm: () => {
           const ok = gameController.continueGame();
           if (ok) {
             pushNotification(
               gameController.state,
-              'Save Loaded',
-              'Restored saved game state.',
+              t('settings.loadGame'),
+              t('settings.saveTitle'),
               'success',
             );
           } else {
-            pushNotification(state, 'Load Failed', 'No valid save found.', 'danger');
+            pushNotification(state, t('common.unknown'), 'No valid save found.', 'danger');
           }
         },
       });
@@ -127,20 +146,24 @@ export class SettingsPanel {
       fileInput?.click();
     } else if (action === 'new-game') {
       showConfirmDialog({
-        title: 'Start New Game',
-        message: 'Start a brand new game? Your current progress will be overwritten.',
-        confirmLabel: 'Start New Game',
+        title: t('settings.newGame'),
+        message: t('settings.dangerDesc'),
+        confirmLabel: t('settings.newGame'),
         danger: true,
         onConfirm: () => {
           gameController.startNewGame();
           pushNotification(
             gameController.state,
-            'New Game Started',
-            'Welcome back to your starter mining studio!',
+            t('settings.newGame'),
+            t('app.tagline'),
             'info',
           );
         },
       });
+    } else if (action === 'exit-menu') {
+      gameController.saveNow();
+      gameController.stopPlaying();
+      eventBus.emit('game:menu');
     }
   };
 
@@ -148,46 +171,60 @@ export class SettingsPanel {
     this.stateRef = state;
     if (!this.container) return;
 
-    const musicPct = Math.round(state.audio.musicVolume * 100);
-    const sfxPct = Math.round(state.audio.sfxVolume * 100);
+    const lang = getLanguage();
+    const musicPct = localizeDigits(String(Math.round(state.audio.musicVolume * 100)), lang);
+    const sfxPct = localizeDigits(String(Math.round(state.audio.sfxVolume * 100)), lang);
     const canLoad = hasSavedGame();
 
     this.container.innerHTML = `
       <div class="pixel-card item-card">
-        <div class="item-title">Audio Settings</div>
+        <div class="item-title">${t('settings.languageTitle')}</div>
+        <p class="item-desc">${t('settings.languageDesc')}</p>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:4px;">
+          <span>${t('settings.languageLabel')}</span>
+          <div class="lang-toggle-group">
+            <button class="btn ${lang === 'en' ? 'btn-primary' : ''}" data-set-lang="en">${t('settings.langEn')}</button>
+            <button class="btn ${lang === 'fa' ? 'btn-primary' : ''}" data-set-lang="fa">${t('settings.langFa')}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pixel-card item-card">
+        <div class="item-title">${t('settings.audioTitle')}</div>
         <div style="display:flex; flex-direction:column; gap:12px;">
           <label style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
-            <span>Music Volume (<span id="settings-music-label">${musicPct}%</span>)</span>
+            <span>${t('settings.musicVolume')} (<span id="settings-music-label">${musicPct}%</span>)</span>
             <input id="settings-music-vol" type="range" min="0" max="1" step="0.05" value="${state.audio.musicVolume}" style="width:220px;" />
           </label>
           <label style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
-            <span>SFX Volume (<span id="settings-sfx-label">${sfxPct}%</span>)</span>
+            <span>${t('settings.sfxVolume')} (<span id="settings-sfx-label">${sfxPct}%</span>)</span>
             <input id="settings-sfx-vol" type="range" min="0" max="1" step="0.05" value="${state.audio.sfxVolume}" style="width:220px;" />
           </label>
           <label style="display:flex; align-items:center; gap:10px; cursor:pointer;">
             <input id="settings-mute" type="checkbox" ${state.audio.muted ? 'checked' : ''} />
-            <span>Mute All Audio</span>
+            <span>${t('settings.muteAll')}</span>
           </label>
         </div>
       </div>
 
       <div class="pixel-card item-card">
-        <div class="item-title">Save & Data Management</div>
-        <p class="item-desc">The game auto-saves every 25 seconds. You can also manually save, export a backup JSON file, or import a save.</p>
+        <div class="item-title">${t('settings.saveTitle')}</div>
+        <p class="item-desc">${t('settings.saveDesc')}</p>
         <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
-          <button class="btn btn-primary" data-setting-action="save">Manual Save</button>
-          <button class="btn" data-setting-action="load" ${canLoad ? '' : 'disabled'}>Load Game</button>
-          <button class="btn" data-setting-action="export">Export Save (JSON)</button>
-          <button class="btn" data-setting-action="import">Import Save (JSON)</button>
+          <button class="btn btn-primary" data-setting-action="save">${t('settings.manualSave')}</button>
+          <button class="btn" data-setting-action="load" ${canLoad ? '' : 'disabled'}>${t('settings.loadGame')}</button>
+          <button class="btn" data-setting-action="export">${t('settings.exportJson')}</button>
+          <button class="btn" data-setting-action="import">${t('settings.importJson')}</button>
+          <button class="btn" data-setting-action="exit-menu">${t('settings.returnMenu')}</button>
           <input id="settings-import-file" type="file" accept=".json,application/json" style="display:none;" />
         </div>
       </div>
 
       <div class="pixel-card item-card" style="border-color:var(--accent-red);">
-        <div class="item-title" style="color:var(--accent-red);">Danger Zone</div>
-        <p class="item-desc">Reset everything and start a fresh mining career from Day 1.</p>
+        <div class="item-title" style="color:var(--accent-red);">${t('settings.dangerZone')}</div>
+        <p class="item-desc">${t('settings.dangerDesc')}</p>
         <div>
-          <button class="btn btn-danger" data-setting-action="new-game">New Game</button>
+          <button class="btn btn-danger" data-setting-action="new-game">${t('settings.newGame')}</button>
         </div>
       </div>
     `;

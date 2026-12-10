@@ -9,6 +9,8 @@ export interface GameEventMap {
   'scene:changed': 'menu' | 'room';
   'game:start': void;
   'game:menu': void;
+  'language:changed': 'en' | 'fa';
+  'viewMode:changed': 'interior' | 'yard';
   'camera:zoom': number;
   'camera:zoom-set': number;
   'camera:pan': { dx: number; dy: number };
@@ -17,6 +19,14 @@ export interface GameEventMap {
   'time:tick': GameTimeState;
   'notification:added': GameNotification;
   'floor:changed': { floorId: string };
+  'property:changed': { propertyId: string };
+  'trader:floatingPnl': {
+    traderId: string;
+    name: string;
+    pnl: number;
+    deskX: number;
+    deskY: number;
+  };
   'placement:start': {
     instanceId: string;
     definitionId: string;

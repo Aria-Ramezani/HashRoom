@@ -2,6 +2,7 @@ import { CRYPTO_IDS, CRYPTO_MAP } from '../data/cryptocurrencies';
 import { MACHINE_MAP } from '../data/machines';
 import { RACK_MAP } from '../data/racks';
 import { eventBus } from '../game/EventBus';
+import { t, tItem } from '../i18n';
 import {
   getMachineAlgorithmHashrate,
   isCoinSupportedByMachine,
@@ -191,17 +192,17 @@ export class RackModal {
           return `
             <div class="pixel-card item-card" style="border-style:dashed;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span class="item-title" style="color:var(--text-muted);">Slot #${idx + 1} — Empty</span>
-                <span class="badge badge-cyan">Available</span>
+                <span class="item-title" style="color:var(--text-muted);">${t('rackModal.emptySlot', { num: idx + 1 })}</span>
+                <span class="badge badge-cyan">${t('rackModal.available')}</span>
               </div>
               ${
                 uninstalled.length === 0
-                  ? '<p class="item-desc">No uninstalled machines in inventory. Buy one in the Shop!</p>'
+                  ? `<p class="item-desc">${t('rackModal.noUninstalled')}</p>`
                   : `<div style="display:flex; gap:8px; align-items:center;">
                       <select id="rack-install-select-${idx}" class="pixel-select" style="flex:1;">
                         ${optionsHtml}
                       </select>
-                      <button class="btn btn-primary btn-sm" data-rack-action="install" data-slot-index="${idx}">Install</button>
+                      <button class="btn btn-primary btn-sm" data-rack-action="install" data-slot-index="${idx}">${t('rackModal.install')}</button>
                     </div>`
               }
             </div>
@@ -211,18 +212,19 @@ export class RackModal {
         const machine = state.machinesById[machineId];
         const mDef = machine ? MACHINE_MAP[machine.definitionId] : undefined;
         if (!machine || !mDef) {
-          return `<div class="pixel-card item-card">Missing machine data</div>`;
+          return `<div class="pixel-card item-card">${t('rackModal.missing')}</div>`;
         }
 
         const durPct = Math.max(0, Math.min(100, Math.round(machine.durability)));
+        const mLabel = tItem('machines', mDef.id, 'name', mDef.name);
         return `
           <div class="pixel-card item-card">
             <div class="item-card-top">
-              <div class="sprite-frame">${createSpriteImg(mDef.spriteKey, mDef.name)}</div>
+              <div class="sprite-frame">${createSpriteImg(mDef.spriteKey, mLabel)}</div>
               <div style="flex:1;">
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <span class="item-title">Slot #${idx + 1}: ${escapeHtml(mDef.name)}</span>
-                  <span class="badge ${machine.enabled ? 'badge-green' : 'badge-red'}">${machine.enabled ? 'ON' : 'OFF'}</span>
+                  <span class="item-title">${escapeHtml(t('rackModal.slotLabel', { num: idx + 1, name: mLabel }))}</span>
+                  <span class="badge ${machine.enabled ? 'badge-green' : 'badge-red'}">${machine.enabled ? t('common.enabled') : t('common.disabled')}</span>
                 </div>
                 <div class="stat-pills" style="margin-top:4px;">
                   <span class="stat-pill">⚡ ${formatHashrate(mDef.hashrate)}</span>
@@ -243,16 +245,16 @@ export class RackModal {
               <div style="display:flex; gap:6px;">
                 <button class="btn btn-sm ${machine.enabled ? 'btn-amber' : 'btn-success'}"
                   data-rack-action="toggle-machine" data-machine-id="${machine.instanceId}">
-                  ${machine.enabled ? 'Off' : 'On'}
+                  ${machine.enabled ? t('common.disabled') : t('common.enabled')}
                 </button>
                 <button class="btn btn-sm btn-primary"
                   data-rack-action="repair-machine" data-machine-id="${machine.instanceId}"
                   ${machine.durability < mDef.maxDurability - 0.1 ? '' : 'disabled'}>
-                  Repair
+                  ${t('rackModal.repair')}
                 </button>
                 <button class="btn btn-sm btn-danger"
                   data-rack-action="remove-machine" data-slot-index="${idx}">
-                  Remove
+                  ${t('rackModal.remove')}
                 </button>
               </div>
             </div>
@@ -261,20 +263,21 @@ export class RackModal {
       })
       .join('');
 
+    const rName = tItem('racks', rack.definitionId, 'name', rackDef?.name ?? 'Mining Rack');
     this.backdrop.innerHTML = `
       <div class="modal-box">
         <div class="panel-header">
           <div class="panel-title">
-            ${escapeHtml(rackDef?.name ?? 'Mining Rack')} (${rack.slots.filter(Boolean).length}/${rack.slots.length} Slots)
+            ${escapeHtml(t('rackModal.title', { name: rName, used: rack.slots.filter(Boolean).length, total: rack.slots.length }))}
           </div>
           <button class="panel-close-btn" data-modal-close="true">X</button>
         </div>
         <div class="panel-body">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="item-desc">Grid Position: (${rack.gridX}, ${rack.gridY}) • Floor: ${escapeHtml(floor.name)}</span>
+            <span class="item-desc">${escapeHtml(t('rackModal.gridPos', { x: rack.gridX, y: rack.gridY, floor: floor.name }))}</span>
             <div style="display:flex; gap:8px;">
-              <button class="btn btn-sm btn-amber" data-rack-action="move-rack">Move Rack</button>
-              <button class="btn btn-sm btn-danger" data-rack-action="return-rack">Return Rack to Inventory</button>
+              <button class="btn btn-sm btn-amber" data-rack-action="move-rack">${t('rackModal.moveRack')}</button>
+              <button class="btn btn-sm btn-danger" data-rack-action="return-rack">${t('rackModal.returnRack')}</button>
             </div>
           </div>
           <div style="display:flex; flex-direction:column; gap:10px;">

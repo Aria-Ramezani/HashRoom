@@ -31,6 +31,12 @@ export interface SaveSlotSummary {
   year: number;
   totalMinutes: number;
   updatedAt: string;
+  propertyName?: string;
+  playerLevel?: number;
+  realSecondsPlayed?: number;
+  machinesCount?: number;
+  employeesCount?: number;
+  language?: 'en' | 'fa';
 }
 
 export interface CasinoWalletRecord {
