@@ -10,9 +10,10 @@ import { t, tItem } from '../i18n';
 import { consumeFood } from '../systems/HungerSystem';
 import { pushNotification } from '../systems/NotificationSystem';
 import type { GameState, PlaceableCategory } from '../types/game';
+import { localizeDigits } from '../utils/numberFormat';
 import { createSpriteImg, escapeHtml } from './utils';
 
-const ITEMS_PER_PAGE = 5;
+const ITEMS_PER_PAGE = 4;
 
 interface StripItem {
   key: string;
@@ -98,16 +99,24 @@ export class QuickInventoryBar {
       const res = consumeFood(state, foodId);
       if (res.ok) {
         const def = FOOD_MAP[foodId];
+        const fName = def ? tItem('foods', def.id, 'name', def.name) : t('common.food');
         pushNotification(
           state,
           'Ate Food',
-          `Consumed ${def?.name ?? 'food'} (+${def?.hungerRestore ?? 0} Hunger).`,
+          `Consumed ${fName} (+${def?.hungerRestore ?? 0} Hunger).`,
           'success',
+          {
+            titleKey: 'survival.ateTitle',
+            messageKey: 'survival.ateMsg',
+            messageVars: { name: fName, restore: def?.hungerRestore ?? 0 },
+          },
         );
         eventBus.emit('state:changed', state);
       } else {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, 'Cannot Eat', res.error ?? 'Failed.', 'danger');
+        pushNotification(state, 'Cannot Eat', res.error ?? 'Failed.', 'danger', {
+          titleKey: 'notif.cannotEatTitle',
+        });
       }
       return;
     }
@@ -165,10 +174,11 @@ export class QuickInventoryBar {
     const totalPages = Math.max(1, Math.ceil(stripItems.length / ITEMS_PER_PAGE));
     this.currentPage = Math.max(0, Math.min(this.currentPage, totalPages - 1));
 
+    const lang = state.language ?? 'en';
     const hasPlaceables = placeableCount > 0;
     const pageIndicator =
       this.expanded && totalPages > 1
-        ? `<span class="quick-inv-page-label">[${this.currentPage + 1}/${totalPages}]</span>`
+        ? `<span class="quick-inv-page-label">[${localizeDigits(`${this.currentPage + 1}/${totalPages}`, lang)}]</span>`
         : '';
 
     const trayHtml = this.expanded
@@ -176,11 +186,11 @@ export class QuickInventoryBar {
       : '';
 
     this.el.innerHTML = `
-      <button class="quick-inv-tab ${hasPlaceables ? 'has-items' : ''} ${this.expanded ? 'expanded' : ''}" data-qinv-toggle="true" title="Toggle Inventory &amp; Item Selection Strip">
+      <button class="quick-inv-tab ${hasPlaceables ? 'has-items' : ''} ${this.expanded ? 'expanded' : ''}" data-qinv-toggle="true" title="${escapeHtml(t('quickInv.toggleTitle'))}">
         <span class="led-dot ${hasPlaceables ? 'led-amber' : 'led-dim'}"></span>
         <span>${t('quickInv.strip', { count: totalCount })}</span>
         ${pageIndicator}
-        <span class="quick-inv-arrow">${this.expanded ? '&#9662;' : '&#9652;'}</span>
+        <span class="quick-inv-arrow">${this.expanded ? '&#9656;' : '&#9666;'}</span>
       </button>
       ${
         this.expanded
@@ -200,6 +210,7 @@ export class QuickInventoryBar {
     const groupPlaceables = <T extends { instanceId: string; definitionId: string }>(
       list: T[],
       category: PlaceableCategory,
+      itemCat: string,
       getDef: (id: string) =>
         | { id: string; name: string; spriteKey: string; description: string }
         | undefined,
@@ -217,12 +228,14 @@ export class QuickInventoryBar {
       for (const [defId, group] of grouped) {
         const def = getDef(defId);
         if (!def) continue;
+        const locName = tItem(itemCat, def.id, 'name', def.name);
+        const locDesc = tItem(itemCat, def.id, 'desc', def.description);
         items.push({
           key: `${category}:${defId}`,
           kind: 'placeable',
-          name: def.name,
+          name: locName,
           meta: getMeta(defId),
-          tooltip: `${def.name} (x${group.count}) — ${def.description}`,
+          tooltip: `${locName} (x${group.count}) — ${locDesc}`,
           count: group.count,
           spriteKey: def.spriteKey,
           instanceId: group.first.instanceId,
@@ -235,15 +248,17 @@ export class QuickInventoryBar {
     groupPlaceables(
       state.inventory.racks,
       'rack',
+      'racks',
       (id) => RACK_MAP[id],
       (id) => {
         const d = RACK_MAP[id]!;
-        return `${d.capacity} Slots • ${d.width}x${d.height}`;
+        return `${d.capacity} ${t('common.slots')} • ${d.width}x${d.height}`;
       },
     );
 
     groupPlaceables(
       state.inventory.cooling,
+      'cooling',
       'cooling',
       (id) => COOLING_MAP[id],
       (id) => {
@@ -255,52 +270,58 @@ export class QuickInventoryBar {
     groupPlaceables(
       state.inventory.workstations ?? [],
       'workstation',
+      'workstations',
       (id) => WORKSTATION_MAP[id],
       (id) => {
         const d = WORKSTATION_MAP[id]!;
-        return `${d.compatibleRole} • ${d.width}x${d.height}`;
+        return `${t(`employees.role_${d.compatibleRole}`)} • ${d.width}x${d.height}`;
       },
     );
 
     groupPlaceables(
       state.inventory.wallDecor ?? [],
       'wall_decor',
+      'decorations',
       (id) => DECORATION_MAP[id],
       (id) => {
         const d = DECORATION_MAP[id]!;
-        return `Wall • +${d.comfortBonus}`;
+        return `${t('common.wallMount')} • +${d.comfortBonus}`;
       },
     );
 
     groupPlaceables(
       state.inventory.yardPower ?? [],
       'yard_power',
+      'power',
       (id) => POWER_EQUIPMENT_MAP[id],
       (id) => {
         const d = POWER_EQUIPMENT_MAP[id]!;
-        return `Yard • ${d.type.toUpperCase()}`;
+        return `${t('common.yard')} • ${t(`powerTypes.${d.type}`)}`;
       },
     );
 
     groupPlaceables(
       state.inventory.decorations,
       'decoration',
+      'decorations',
       (id) => DECORATION_MAP[id],
       (id) => {
         const d = DECORATION_MAP[id]!;
-        return `Comfort +${d.comfortBonus}`;
+        return `${t('common.comfort')} +${d.comfortBonus}`;
       },
     );
 
     for (const [foodId, qty] of foodEntries) {
       const def = FOOD_MAP[foodId];
       if (!def) continue;
+      const fName = tItem('foods', def.id, 'name', def.name);
+      const fDesc = tItem('foods', def.id, 'desc', def.description);
       items.push({
         key: `food:${foodId}`,
         kind: 'food',
-        name: def.name,
-        meta: `+${def.hungerRestore} Hunger`,
-        tooltip: `${def.name} (x${qty}) — ${def.description}`,
+        name: fName,
+        meta: `+${def.hungerRestore} ${t('survival.hunger')}`,
+        tooltip: `${fName} (x${qty}) — ${fDesc}`,
         count: qty,
         spriteKey: def.spriteKey,
         foodId,
@@ -343,9 +364,9 @@ export class QuickInventoryBar {
     const nextDisabled = this.currentPage >= totalPages - 1 ? 'disabled' : '';
 
     return `
-      <button class="quick-inv-page-btn" data-qinv-page="prev" ${prevDisabled} title="Previous Items" aria-label="Previous Items">&lt;</button>
+      <button class="quick-inv-page-btn" data-qinv-page="prev" ${prevDisabled} title="${escapeHtml(t('quickInv.prevItems'))}" aria-label="${escapeHtml(t('quickInv.prevItems'))}">&#9650;</button>
       <div class="quick-inv-cards">${cardsHtml}</div>
-      <button class="quick-inv-page-btn" data-qinv-page="next" ${nextDisabled} title="Next Items" aria-label="Next Items">&gt;</button>
+      <button class="quick-inv-page-btn" data-qinv-page="next" ${nextDisabled} title="${escapeHtml(t('quickInv.nextItems'))}" aria-label="${escapeHtml(t('quickInv.nextItems'))}">&#9660;</button>
     `;
   }
 
@@ -359,17 +380,13 @@ export class QuickInventoryBar {
 
     let actionBtn = '';
     if (item.kind === 'placeable' && item.instanceId && item.definitionId && item.category) {
-      const itemCat =
-        item.category === 'yard_power' ? 'power' : item.category === 'workstation' ? 'workstations' : item.category === 'cooling' ? 'cooling' : item.category === 'rack' ? 'racks' : 'decorations';
-      const localized = tItem(itemCat, item.definitionId, 'name', item.name);
-      item.name = localized;
       actionBtn = `
         <button class="btn btn-primary btn-xs"
           data-qinv-place="${item.instanceId}"
           data-def-id="${item.definitionId}"
           data-category="${item.category}"
           data-item-key="${escapeHtml(item.key)}"
-          title="${escapeHtml(localized)}">
+          title="${escapeHtml(item.name)}">
           ${t('quickInv.place')}
         </button>
       `;
@@ -387,19 +404,22 @@ export class QuickInventoryBar {
         <button class="btn btn-amber btn-xs"
           data-qinv-mining="true"
           data-item-key="${escapeHtml(item.key)}"
-          title="${t('quickInv.mining')}">
+          title="${escapeHtml(t('quickInv.mining'))}">
           ${t('quickInv.mining')}
         </button>
       `;
     }
 
+    const lang = this.stateRef?.language ?? 'en';
+    const localizedCount = localizeDigits(`x${item.count}`, lang);
+
     return `
       <div class="quick-inv-card ${hintClass} ${selectedClass}" data-qinv-card="${escapeHtml(item.key)}" title="${escapeHtml(item.tooltip)}">
-        <span class="quick-inv-count">x${item.count}</span>
+        <span class="quick-inv-count ltr-num">${localizedCount}</span>
         ${spriteHtml}
         <div class="quick-inv-info">
           <div class="quick-inv-name">${escapeHtml(item.name)}</div>
-          <div class="quick-inv-meta">${escapeHtml(item.meta)}</div>
+          <div class="quick-inv-meta">${escapeHtml(localizeDigits(item.meta, lang))}</div>
         </div>
         ${actionBtn}
       </div>

@@ -1,6 +1,5 @@
 import { EMPLOYEE_CONFIG, MARKET_CONFIG } from '../data/balance';
 import { CRYPTO_IDS, CRYPTO_MAP } from '../data/cryptocurrencies';
-import { PROPERTY_MAP } from '../data/properties';
 import { WORKSTATION_MAP } from '../data/workstations';
 import { eventBus } from '../game/EventBus';
 import { formatDateLabel } from '../game/GameClock';
@@ -22,6 +21,7 @@ import {
 } from './EmployeeSystem';
 import { estimateTradeImpact } from './MarketSystem';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense, recordRevenue } from './StatsHelper';
 
 const TRADER_NAMES = [
   'Navid Parsa',
@@ -183,6 +183,10 @@ export function tickTraderRecruitmentTimer(
       'New Trader Candidates',
       '4 new crypto trader applicants are now available for recruitment.',
       'info',
+      {
+        titleKey: 'notif.traderCandsTitle',
+        messageKey: 'notif.traderCandsMsg',
+      },
     );
   }
   return refreshed;
@@ -206,16 +210,6 @@ export function hireTraderCandidate(
   const prop =
     state.properties.find((p) => p.instanceId === state.activePropertyId) ??
     state.properties[0];
-  const propDef = prop ? PROPERTY_MAP[prop.definitionId] : undefined;
-  const currentStaffInProp = state.employees.filter(
-    (e) => e.propertyId === (prop?.instanceId ?? state.activePropertyId),
-  ).length;
-  if (propDef && currentStaffInProp >= propDef.employeeCapacity) {
-    return {
-      ok: false,
-      error: `Property employee limit reached (${propDef.employeeCapacity}).`,
-    };
-  }
 
   const freeDesks = getFreeCompatibleWorkstations(state, 'trader');
   // Prefer dedicated trader desks over generic office desks
@@ -310,6 +304,7 @@ export function hireTraderCandidate(
     peakEquityUsd: capital,
     positions: createEmptyPositions(),
     realizedPnl: 0,
+    collectedProfit: 0,
     totalCommissionsPaid: 0,
     tradesCount: 0,
     winsCount: 0,
@@ -325,6 +320,11 @@ export function hireTraderCandidate(
     'Trader Hired',
     `${cand.name} started at their trading desk with $${capital.toLocaleString()} allocated.`,
     'success',
+    {
+      titleKey: 'notif.traderHiredTitle',
+      messageKey: 'notif.traderHiredMsg',
+      messageVars: { name: cand.name, capital: capital.toLocaleString() },
+    },
   );
   return { ok: true, employee: emp };
 }
@@ -510,6 +510,13 @@ export function executeTraderOrder(
   state.stats.totalCommissionsPaid = Number(
     ((state.stats.totalCommissionsPaid ?? 0) + commissionPaid).toFixed(4),
   );
+  if (commissionPaid > 0) {
+    recordExpense(state, 'commissions', commissionPaid);
+  }
+  recordRevenue(state, 'traders', realizedPnlAfterComm, {
+    addToTotalEarned: realizedPnlAfterComm > 0,
+    addToDailyRevenue: realizedPnlAfterComm > 0,
+  });
 
   trader.tradesCount += 1;
   if (realizedPnlAfterComm >= 0) trader.winsCount += 1;
@@ -553,6 +560,8 @@ export function executeTraderOrder(
     traderId: emp.instanceId,
     name: emp.name,
     pnl: realizedPnlAfterComm,
+    totalPnl: trader.realizedPnl,
+    coin,
     deskX: deskPos.x,
     deskY: deskPos.y,
   });
@@ -620,6 +629,11 @@ export function tickTraders(state: GameState): void {
           'Trader Risk Stop Triggered',
           `${emp.name} paused trading after reaching max drawdown (${ddPct.toFixed(1)}%).`,
           'warning',
+          {
+            titleKey: 'notif.traderRiskStopTitle',
+            messageKey: 'notif.traderRiskStopMsg',
+            messageVars: { name: emp.name, pct: ddPct.toFixed(1) },
+          },
         );
         continue;
       }

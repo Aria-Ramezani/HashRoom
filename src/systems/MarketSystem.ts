@@ -20,6 +20,7 @@ import type {
 } from '../types/game';
 import { pushNotification } from './NotificationSystem';
 import { floorToDecimals, roundUsd } from '../utils/numberFormat';
+import { recordRevenue } from './StatsHelper';
 
 const MAX_TRANSACTIONS = 100;
 const COIN_DECIMALS = 8;
@@ -167,6 +168,7 @@ export function calculateMaxSellQuote(
 }
 
 interface MarketEventTemplate {
+  key: string;
   title: string;
   description: string;
   targetAll: boolean;
@@ -180,6 +182,7 @@ interface MarketEventTemplate {
 
 const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
   {
+    key: 'bullMarket',
     title: 'Bull Market',
     description: 'Broad market optimism is driving crypto prices upward.',
     targetAll: true,
@@ -191,6 +194,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'success',
   },
   {
+    key: 'marketCrash',
     title: 'Market Crash',
     description: 'Panic selling across exchanges is pushing prices down.',
     targetAll: true,
@@ -202,6 +206,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'warning',
   },
   {
+    key: 'difficultySpike',
     title: 'Difficulty Spike',
     description: 'Network hash competition surged, adding price volatility.',
     targetAll: false,
@@ -213,6 +218,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'info',
   },
   {
+    key: 'investorHype',
     title: 'Investor Hype',
     description: 'Institutional buyers are accumulating this coin rapidly.',
     targetAll: false,
@@ -224,6 +230,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'success',
   },
   {
+    key: 'negativeNews',
     title: 'Negative News',
     description: 'Regulatory rumors are weighing heavily on sentiment.',
     targetAll: false,
@@ -235,6 +242,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'warning',
   },
   {
+    key: 'unexpectedRecovery',
     title: 'Unexpected Recovery',
     description: 'Strong dip buying has sparked a sharp rebound.',
     targetAll: false,
@@ -246,6 +254,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'success',
   },
   {
+    key: 'liquidityCrunch',
     title: 'Exchange Liquidity Crunch',
     description: 'Thin order books across major venues are amplifying price swings.',
     targetAll: true,
@@ -257,6 +266,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'warning',
   },
   {
+    key: 'protocolHalving',
     title: 'Protocol Halving Hype',
     description: 'Anticipated block reward reduction is tightening future supply.',
     targetAll: false,
@@ -268,6 +278,7 @@ const MARKET_EVENT_TEMPLATES: MarketEventTemplate[] = [
     severity: 'success',
   },
   {
+    key: 'whaleSellOff',
     title: 'Whale Sell-Off',
     description: 'A large early holder liquidated reserves on the open market.',
     targetAll: false,
@@ -304,6 +315,8 @@ function spawnRandomMarketEvent(state: GameState): void {
     id: generateId('mevt'),
     title: coin === 'ALL' ? template.title : `${coin} ${template.title}`,
     description: template.description,
+    titleKey: `marketEvents.${template.key}.title`,
+    descriptionKey: `marketEvents.${template.key}.desc`,
     coin,
     driftModifier: template.driftModifier,
     volatilityMultiplier: template.volatilityMultiplier,
@@ -324,6 +337,11 @@ function spawnRandomMarketEvent(state: GameState): void {
     `Market Event: ${event.title}`,
     event.description,
     template.severity,
+    {
+      titleKey: 'notif.marketEventTitle',
+      titleVars: { coin: coin === 'ALL' ? 'common.allMarket' : coin, event: `marketEvents.${template.key}.title` },
+      messageKey: `marketEvents.${template.key}.desc`,
+    },
   );
 }
 
@@ -541,6 +559,7 @@ export function buyCrypto(
   // Update portfolio cost basis
   const position = state.portfolio[coin];
   position.costBasisUsd += actualUsd;
+  position.boughtAmount = Math.max(0, (position.boughtAmount ?? 0) + coinAmount);
   position.avgEntryPrice =
     state.wallets[coin] > 0 ? position.costBasisUsd / state.wallets[coin] : 0;
 
@@ -618,16 +637,23 @@ export function sellCrypto(
   const fee = grossUsd * MARKET_CONFIG.transactionFeeRate;
   const netUsd = Math.max(0, grossUsd - fee);
 
-  // Realized PnL calculation
+  // Realized PnL calculation & split Mining vs Manual Trading earnings
   const position = state.portfolio[coin];
   const sellFraction = heldBefore > 0 ? Math.min(1, actualSellAmount / heldBefore) : 0;
   const soldCostBasis = position.costBasisUsd * sellFraction;
   const realizedPnl = netUsd - soldCostBasis;
+  const boughtHeld = Math.min(heldBefore, Math.max(0, position.boughtAmount ?? 0));
+  const boughtSold = boughtHeld * sellFraction;
+  const minedSold = Math.max(0, actualSellAmount - boughtSold);
+  const pricePerSoldUnit = actualSellAmount > 0 ? netUsd / actualSellAmount : 0;
+  const miningRevenue = minedSold * pricePerSoldUnit;
+  const tradingNetProfit = boughtSold * pricePerSoldUnit - soldCostBasis;
 
   const remaining = heldBefore - actualSellAmount;
   const isFullSell = remaining <= 1e-12;
 
   position.costBasisUsd = isFullSell ? 0 : Math.max(0, position.costBasisUsd - soldCostBasis);
+  position.boughtAmount = isFullSell ? 0 : Math.max(0, boughtHeld - boughtSold);
   position.realizedPnlUsd += realizedPnl;
 
   state.wallets[coin] = isFullSell ? 0 : Math.max(0, remaining);
@@ -644,6 +670,12 @@ export function sellCrypto(
     state.stats.highestDailyRevenue = state.stats.currentDayRevenue;
   }
   state.stats.totalTrades += 1;
+  if (miningRevenue > 0) {
+    recordRevenue(state, 'mining', miningRevenue);
+  }
+  if (boughtSold > 0) {
+    recordRevenue(state, 'manualTrading', tradingNetProfit);
+  }
 
   // Apply market impact
   marketState.netOrderFlow -= grossUsd;

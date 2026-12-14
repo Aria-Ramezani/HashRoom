@@ -2,6 +2,7 @@ import type {
   GameNotification,
   GameState,
   GameTimeState,
+  NavSection,
   PlaceableCategory,
 } from '../types/game';
 
@@ -20,10 +21,15 @@ export interface GameEventMap {
   'notification:added': GameNotification;
   'floor:changed': { floorId: string };
   'property:changed': { propertyId: string };
+  'property:preview-start': { propertyDefId: string };
+  'property:preview-stop': void;
+  'ui:open-section': { section: NavSection; subTab?: string };
   'trader:floatingPnl': {
     traderId: string;
     name: string;
     pnl: number;
+    totalPnl: number;
+    coin?: string;
     deskX: number;
     deskY: number;
   };

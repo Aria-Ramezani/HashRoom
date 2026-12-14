@@ -105,17 +105,17 @@ export class HUD {
       </div>
 
       <div class="hud-group hud-group-economy">
-        <div class="hud-stat">
+        <div class="hud-stat hud-stat-economy-cash">
           <span class="hud-stat-label">${t('hud.cash')}</span>
-          <span class="hud-stat-value" style="color:var(--accent-green);">${formatUsdTooltip(state.cash)}</span>
+          <span class="hud-stat-value ltr-num" style="color:var(--accent-green);">${formatUsdTooltip(state.cash)}</span>
         </div>
-        <div class="hud-stat">
+        <div class="hud-stat hud-stat-economy-cash">
           <span class="hud-stat-label">${t('hud.netWorth')}</span>
-          <span class="hud-stat-value">${formatUsdTooltip(netWorth, 0)}</span>
+          <span class="hud-stat-value ltr-num">${formatUsdTooltip(netWorth, 0)}</span>
         </div>
-        <div class="hud-stat">
+        <div class="hud-stat hud-stat-economy-cash">
           <span class="hud-stat-label">${t('hud.estRevDay')}</span>
-          <span class="hud-stat-value" style="color:var(--accent-amber);">+${formatUsd(mining.estimatedDailyRevenueUsd)}${t('common.perDay')}</span>
+          <span class="hud-stat-value ltr-num" style="color:var(--accent-amber);">+${formatUsd(mining.estimatedDailyRevenueUsd)}<span style="font-size:11px;">${t('common.perDay')}</span></span>
         </div>
       </div>
 
@@ -123,13 +123,13 @@ export class HUD {
         <div class="hud-stat hud-stat-power">
           <span class="hud-stat-label">${t('hud.powerLoad')}</span>
           <div class="hud-power-row">
-            <span class="hud-stat-value hud-val-compact">${formatWatts(electricity.currentDemandWatts)}/${formatWatts(electricity.capacityWatts)}</span>
+            <span class="hud-stat-value hud-val-compact ltr-num">${formatWatts(electricity.currentDemandWatts)}/${formatWatts(electricity.capacityWatts)}</span>
             <span class="badge ${statusClass}"><span class="led-dot ${statusLed}"></span>${statusLabel}</span>
           </div>
         </div>
         <div class="hud-stat hud-stat-temp">
           <span class="hud-stat-label">${t('hud.roomTemp')}</span>
-          <span class="hud-stat-value" style="color:${tempColor};">${tempText}</span>
+          <span class="hud-stat-value ltr-num" style="color:${tempColor};">${tempText}</span>
         </div>
         <div class="hud-stat hud-stat-meter">
           <span class="hud-stat-label">${t('hud.hunger', { pct: hungerPct })}</span>

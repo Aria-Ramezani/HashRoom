@@ -11,8 +11,47 @@ import type {
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { getTotalBusinessValue } from './MarketSystem';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense } from './StatsHelper';
 
 export const EQUIPMENT_TRANSFER_FEE = 75;
+
+/**
+ * Builds a pure, read-only PropertyInstance for previewing an unowned property
+ * without mutating GameState.
+ */
+export function createPreviewPropertyInstance(defId: PropertyTierId): PropertyInstance | null {
+  const def = PROPERTY_MAP[defId];
+  if (!def) return null;
+  const firstFloorDef = FLOOR_MAP[def.defaultFloorDefId] ?? FLOOR_MAP.starter_room;
+  const previewFloorId = `preview_floor_${def.id}`;
+  const firstFloor: FloorInstance = {
+    instanceId: previewFloorId,
+    definitionId: firstFloorDef.id,
+    name: `${def.name} — Floor 1`,
+    width: firstFloorDef.width,
+    height: firstFloorDef.height,
+    doorX: 0,
+    doorY: Math.floor(firstFloorDef.height / 2),
+    panelX: 0,
+    panelY: 1,
+    objects: [],
+    temperature: def.ambientTemp,
+    upgrades: [],
+    floorStyleId: def.tier >= 4 ? 'industrial_concrete' : def.tier >= 3 ? 'dark_tile' : 'classic_wood',
+    wallpaperStyleId: def.tier >= 3 ? 'modern_office' : 'light_neutral',
+  };
+
+  return {
+    instanceId: `preview_prop_${def.id}`,
+    definitionId: def.id,
+    name: def.name,
+    floors: [firstFloor],
+    activeFloorId: previewFloorId,
+    yard: createYardForProperty(def),
+    utilityCapacityWatts: def.baseUtilityWatts,
+    unlockedAtMinutes: 0,
+  };
+}
 
 /**
  * Returns all FloorInstances across every owned property (deduplicated, syncing state.floors).
@@ -106,6 +145,7 @@ export function buyProperty(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'properties', def.price);
 
   const firstFloorDef = FLOOR_MAP[def.defaultFloorDefId] ?? FLOOR_MAP.starter_room;
   const firstFloor: FloorInstance = {
@@ -145,6 +185,16 @@ export function buyProperty(
     'Property Acquired!',
     `Purchased ${def.name} (${def.yardWidth}x${def.yardHeight} yard, ${(def.baseUtilityWatts / 1000).toFixed(0)} kW utility).`,
     'success',
+    {
+      titleKey: 'notif.propAcquiredTitle',
+      messageKey: 'notif.propAcquiredMsg',
+      messageVars: {
+        name: `prop.${def.id}`,
+        w: def.yardWidth,
+        h: def.yardHeight,
+        kw: (def.baseUtilityWatts / 1000).toFixed(0),
+      },
+    },
   );
 
   return { ok: true, propertyId: newProp.instanceId };
@@ -208,6 +258,7 @@ export function buyFloor(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'properties', def.price);
 
   const newFloor: FloorInstance = {
     instanceId: generateId('floor'),
@@ -242,6 +293,11 @@ export function buyFloor(
     'New Floor Purchased',
     `Acquired ${def.name} (${def.width}x${def.height}).`,
     'success',
+    {
+      titleKey: 'notif.floorBoughtTitle',
+      messageKey: 'notif.floorBoughtMsg',
+      messageVars: { name: `flr.${def.id}`, w: def.width, h: def.height },
+    },
   );
 
   return { ok: true, floorId: newFloor.instanceId };
@@ -290,6 +346,7 @@ export function buyRoomUpgrade(
   }
 
   state.cash = Math.max(0, Number((state.cash - upgrade.price).toFixed(8)));
+  recordExpense(state, 'properties', upgrade.price);
   floor.upgrades.push(upgradeId);
 
   if (upgrade.effectType === 'wiring') {
@@ -303,6 +360,11 @@ export function buyRoomUpgrade(
     'Room Upgraded',
     `Installed ${upgrade.name} on ${floor.name}.`,
     'success',
+    {
+      titleKey: 'notif.roomUpgradedTitle',
+      messageKey: 'notif.roomUpgradedMsg',
+      messageVars: { name: `upg.${upgrade.id}`, floor: floor.name },
+    },
   );
 
   return { ok: true };
@@ -328,6 +390,7 @@ export function transferEquipmentToInventoryWithFee(
     if (idx >= 0) {
       const [obj] = floor.objects.splice(idx, 1);
       state.cash = Math.max(0, Number((state.cash - EQUIPMENT_TRANSFER_FEE).toFixed(8)));
+      recordExpense(state, 'properties', EQUIPMENT_TRANSFER_FEE);
 
       if (obj.category === 'rack') {
         for (const mId of obj.slots ?? []) {

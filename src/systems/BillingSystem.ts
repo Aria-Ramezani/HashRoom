@@ -5,6 +5,7 @@ import { generateId } from '../game/GameState';
 import type { ElectricityBill, GameState } from '../types/game';
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense } from './StatsHelper';
 
 /**
  * Generates a monthly electricity bill for the previous month based on actual
@@ -63,6 +64,18 @@ export function generateMonthlyBill(
     'Monthly Electricity Bill',
     `Bill for Month ${prevMonth}, Year ${prevYear}: $${totalAmount.toFixed(2)} (${kwhConsumed.toFixed(1)} kWh imported). Due Day ${dueDate.day}, Month ${dueDate.month}.`,
     'info',
+    {
+      titleKey: 'notif.monthlyBillTitle',
+      messageKey: 'notif.monthlyBillMsg',
+      messageVars: {
+        month: prevMonth,
+        year: prevYear,
+        amount: totalAmount.toFixed(2),
+        kwh: kwhConsumed.toFixed(1),
+        dueDay: dueDate.day,
+        dueMonth: dueDate.month,
+      },
+    },
   );
 
   return bill;
@@ -106,6 +119,11 @@ export function checkOverdueBills(state: GameState): void {
       'Power Disconnected!',
       `Unpaid electricity bill is overdue. Pay overdue bills and the $${ELECTRICITY_CONFIG.reconnectionFee} reconnection fee to restore power.`,
       'danger',
+      {
+        titleKey: 'notif.powerDisconnectedTitle',
+        messageKey: 'notif.powerDisconnectedMsg',
+        messageVars: { fee: ELECTRICITY_CONFIG.reconnectionFee },
+      },
     );
   }
 }
@@ -132,6 +150,7 @@ export function payBill(
   bill.paid = true;
   bill.overdue = false;
   state.stats.totalElectricityPaid += bill.totalAmount;
+  recordExpense(state, 'electricity', bill.totalAmount);
 
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true };
@@ -162,6 +181,7 @@ export function reconnectPower(
 
   state.cash = Math.max(0, state.cash - fee);
   state.stats.totalElectricityPaid += fee;
+  recordExpense(state, 'electricity', fee);
   state.electricity.reconnectionFeeDue = 0;
   state.electricity.disconnectedForUnpaidBill = false;
 
@@ -174,6 +194,10 @@ export function reconnectPower(
     'Power Reconnected',
     'Your electricity service has been restored.',
     'success',
+    {
+      titleKey: 'notif.powerReconnectedTitle',
+      messageKey: 'notif.powerReconnectedMsg',
+    },
   );
 
   return { ok: true };

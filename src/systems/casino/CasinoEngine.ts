@@ -1,4 +1,5 @@
 import type { GameState } from '../../types/game';
+import { recordRevenue } from '../StatsHelper';
 
 // ============================================================================
 // Cryptographic RNG (NO Math.random(), NO timing-based randomness)
@@ -516,6 +517,7 @@ export function settleRoundAtomically(
   record.netProfit = roundCents(safePayout - record.wager);
   record.summary = summary;
   record.settledAtMs = Date.now();
+  recordRevenue(state, 'casino', record.netProfit);
 
   casino.settledRoundIds.push(roundId);
   if (casino.settledRoundIds.length > 1000) {

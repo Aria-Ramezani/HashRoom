@@ -6,6 +6,34 @@ import type { CryptoId, GameState, MachineDefinition } from '../types/game';
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { pushNotification } from './NotificationSystem';
 import { getAllOwnedFloors } from './PropertySystem';
+import { recordExpense } from './StatsHelper';
+
+/**
+ * Toggles all owned machines ON or OFF at once.
+ */
+export function setAllMachinesEnabled(
+  state: GameState,
+  enabled: boolean,
+): { changed: number; total: number } {
+  const machines = Object.values(state.machinesById);
+  let changed = 0;
+  for (const machine of machines) {
+    if (enabled) {
+      if (machine.durability > 0 && !machine.enabled) {
+        machine.enabled = true;
+        changed += 1;
+      }
+    } else if (machine.enabled) {
+      machine.enabled = false;
+      machine.overheated = false;
+      changed += 1;
+    }
+  }
+  recalculatePowerDemand(state);
+  evaluatePowerStatus(state);
+  eventBus.emit('sound:play', { key: 'click' });
+  return { changed, total: machines.length };
+}
 import {
   getTemperatureEfficiencyMultiplier,
   getTemperatureWearMultiplier,
@@ -197,6 +225,15 @@ export function tickMining(state: GameState, hoursElapsed: number): void {
             'Thermal Shutdown!',
             `${def.name} exceeded its ${def.criticalTempLimit}°C limit on ${floor.name} and shut down! Add cooling before restarting.`,
             'danger',
+            {
+              titleKey: 'notif.thermalShutdownTitle',
+              messageKey: 'notif.thermalShutdownMsg',
+              messageVars: {
+                name: def.name,
+                temp: def.criticalTempLimit,
+                floor: floor.name,
+              },
+            },
           );
           continue;
         }
@@ -343,6 +380,8 @@ export function repairMachine(
   state.cash -= cost;
   machine.durability = maxDurability;
   machine.repairsCount = (machine.repairsCount ?? 0) + 1;
+  state.stats.totalRepairsCompleted = (state.stats.totalRepairsCompleted ?? 0) + 1;
+  recordExpense(state, 'repairs', cost);
   eventBus.emit('sound:play', { key: 'buy' });
   return { ok: true, cost };
 }

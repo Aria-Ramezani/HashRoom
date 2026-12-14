@@ -428,6 +428,105 @@ function genMachineQuantum(): HTMLCanvasElement {
   return canvas;
 }
 
+function genMachineQuantumZero(): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(24, 24);
+  // Zero-draw superconducting pearl-white & emerald-cyan chassis
+  rect(ctx, 2, 2, 20, 20, '#090d16');
+  rect(ctx, 3, 3, 18, 18, '#e2e8f0');
+  outlineRect(ctx, 3, 3, 18, 18, '#10b981');
+  rect(ctx, 5, 5, 14, 14, '#0f172a');
+  // Superconducting emerald ring & white core
+  rect(ctx, 7, 7, 10, 10, '#059669');
+  rect(ctx, 9, 9, 6, 6, '#34d399');
+  rect(ctx, 10, 10, 4, 4, '#ecfeff');
+  // Cooling fins & 0W badge dots
+  px(ctx, 4, 4, '#22d3ee');
+  px(ctx, 19, 4, '#22d3ee');
+  px(ctx, 4, 19, '#10b981');
+  px(ctx, 19, 19, '#10b981');
+  return canvas;
+}
+
+function genPixelFaceAvatar(spec: {
+  bg: string;
+  skin: string;
+  skinShade: string;
+  hair: string;
+  eyes: string;
+  shirt: string;
+  female?: boolean;
+  glasses?: boolean;
+  beard?: boolean;
+  longHair?: boolean;
+  headset?: boolean;
+}): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(24, 24);
+  // Backdrop & border
+  rect(ctx, 0, 0, 24, 24, spec.bg);
+  outlineRect(ctx, 0, 0, 24, 24, '#334155');
+
+  // Back long hair for female styles if enabled
+  if (spec.longHair) {
+    rect(ctx, 5, 6, 14, 14, spec.hair);
+  }
+
+  // Shoulders / Shirt
+  rect(ctx, 5, 18, 14, 6, spec.shirt);
+  rect(ctx, 9, 17, 6, 3, spec.skinShade);
+
+  // Head / Face
+  rect(ctx, 7, 6, 10, 11, spec.skin);
+  rect(ctx, 7, 15, 10, 2, spec.skinShade);
+  px(ctx, 6, 10, spec.skinShade); // left ear
+  px(ctx, 17, 10, spec.skinShade); // right ear
+
+  // Hair crown
+  rect(ctx, 7, 4, 10, 3, spec.hair);
+  rect(ctx, 6, 5, 12, 2, spec.hair);
+  if (spec.female) {
+    rect(ctx, 6, 6, 2, 5, spec.hair);
+    rect(ctx, 16, 6, 2, 5, spec.hair);
+    // Stylish fringe
+    rect(ctx, 8, 6, 4, 2, spec.hair);
+    px(ctx, 13, 6, spec.hair);
+  } else {
+    rect(ctx, 6, 6, 1, 3, spec.hair);
+    rect(ctx, 17, 6, 1, 3, spec.hair);
+  }
+
+  // Eyes & eyebrows
+  rect(ctx, 9, 10, 2, 2, '#f8fafc');
+  rect(ctx, 13, 10, 2, 2, '#f8fafc');
+  px(ctx, 10, 11, spec.eyes);
+  px(ctx, 14, 11, spec.eyes);
+  rect(ctx, 9, 9, 2, 1, spec.hair);
+  rect(ctx, 13, 9, 2, 1, spec.hair);
+
+  // Glasses
+  if (spec.glasses) {
+    outlineRect(ctx, 8, 9, 4, 4, '#38bdf8');
+    outlineRect(ctx, 12, 9, 4, 4, '#38bdf8');
+    rect(ctx, 11, 10, 2, 1, '#38bdf8');
+  }
+
+  // Headset
+  if (spec.headset) {
+    rect(ctx, 5, 9, 2, 4, '#22d3ee');
+    rect(ctx, 17, 9, 2, 4, '#22d3ee');
+    rect(ctx, 6, 4, 12, 1, '#0ea5e9');
+  }
+
+  // Beard / Smile
+  if (spec.beard) {
+    rect(ctx, 8, 14, 8, 3, spec.hair);
+    rect(ctx, 10, 14, 4, 1, '#f8fafc');
+  } else {
+    rect(ctx, 10, 14, 4, 1, spec.female ? '#f43f5e' : '#b45309');
+  }
+
+  return canvas;
+}
+
 function genMachineLumabox(): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(24, 24);
   // Compact brushed-silver & emerald CPU/RandomX miner box
@@ -1085,6 +1184,74 @@ const GENERATORS: Record<string, () => HTMLCanvasElement> = {
   machine_hashpro: genMachineHashpro,
   machine_titan: genMachineTitan,
   machine_quantum: genMachineQuantum,
+  machine_quantum_zero: genMachineQuantumZero,
+
+  // Pixel Profile Avatars (3 Male + 3 Female faces)
+  avatar_male_1: () =>
+    genPixelFaceAvatar({
+      bg: '#0c4a6e',
+      skin: '#f1c27d',
+      skinShade: '#e0ac69',
+      hair: '#1e293b',
+      eyes: '#0f172a',
+      shirt: '#0284c7',
+      headset: true,
+    }),
+  avatar_male_2: () =>
+    genPixelFaceAvatar({
+      bg: '#14532d',
+      skin: '#e0ac69',
+      skinShade: '#c68642',
+      hair: '#451a03',
+      eyes: '#1e293b',
+      shirt: '#16a34a',
+      glasses: true,
+      beard: true,
+    }),
+  avatar_male_3: () =>
+    genPixelFaceAvatar({
+      bg: '#312e81',
+      skin: '#ffdbac',
+      skinShade: '#f1c27d',
+      hair: '#f59e0b',
+      eyes: '#0284c7',
+      shirt: '#6366f1',
+    }),
+  avatar_female_1: () =>
+    genPixelFaceAvatar({
+      bg: '#4c1d95',
+      skin: '#ffdbac',
+      skinShade: '#f1c27d',
+      hair: '#1e293b',
+      eyes: '#1e293b',
+      shirt: '#a855f7',
+      female: true,
+      longHair: true,
+      headset: true,
+    }),
+  avatar_female_2: () =>
+    genPixelFaceAvatar({
+      bg: '#831843',
+      skin: '#f1c27d',
+      skinShade: '#e0ac69',
+      hair: '#92400e',
+      eyes: '#065f46',
+      shirt: '#ec4899',
+      female: true,
+      longHair: true,
+      glasses: true,
+    }),
+  avatar_female_3: () =>
+    genPixelFaceAvatar({
+      bg: '#134e4a',
+      skin: '#c68642',
+      skinShade: '#8d5524',
+      hair: '#0f172a',
+      eyes: '#0f172a',
+      shirt: '#14b8a6',
+      female: true,
+      longHair: true,
+    }),
 
   // Cooling
   cool_vent: genCoolVent,

@@ -25,7 +25,7 @@ import {
 } from '../systems/casino/CasinoEngine';
 import { pushNotification } from '../systems/NotificationSystem';
 import type { GameState } from '../types/game';
-import { escapeHtml, formatUsd } from './utils';
+import { escapeHtml, formatNumber, formatUsd } from './utils';
 
 type CasinoTab = 'lobby' | 'blackjack' | 'roulette' | 'history';
 
@@ -398,7 +398,7 @@ function ensureCasinoStyles(): void {
     .casino-history-table td {
       padding: 6px 8px;
       border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-      text-align: left;
+      text-align: start;
     }
     .casino-history-table th {
       color: #94a3b8;
@@ -464,7 +464,7 @@ export class CasinoPanel {
     if (cashEl && chipsEl) {
       const casino = ensureCasinoState(state);
       cashEl.textContent = formatUsd(state.cash);
-      chipsEl.textContent = `${casino.chips.toFixed(2)} CHIPS`;
+      chipsEl.textContent = `${formatNumber(casino.chips, 2)} ${t('casino.chipsUnit')}`;
       return;
     }
 
@@ -528,15 +528,18 @@ export class CasinoPanel {
           );
           pushNotification(
             state,
-            'Chips Purchased',
-            `Exchanged ${formatUsd(res.amount!)} for ${res.amount!.toFixed(2)} Chips.`,
+            t('casino.chipsPurchasedTitle'),
+            t('casino.chipsPurchasedMsg', {
+              usd: formatUsd(res.amount!),
+              chips: formatNumber(res.amount!, 2),
+            }),
             'success',
           );
           this.emitStateSaved(state);
           this.renderShell(state);
         } else {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Exchange Failed', res.error ?? 'Error', 'danger');
+          pushNotification(state, t('casino.exchangeFailedTitle'), res.error ?? t('inventory.actionFailed'), 'danger');
         }
         break;
       }
@@ -563,15 +566,18 @@ export class CasinoPanel {
           );
           pushNotification(
             state,
-            'Chips Cashed Out',
-            `Cashed out ${res.amount!.toFixed(2)} Chips for ${formatUsd(res.amount!)}.`,
+            t('casino.chipsCashedOutTitle'),
+            t('casino.chipsCashedOutMsg', {
+              chips: formatNumber(res.amount!, 2),
+              usd: formatUsd(res.amount!),
+            }),
             'success',
           );
           this.emitStateSaved(state);
           this.renderShell(state);
         } else {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Cashout Failed', res.error ?? 'Error', 'danger');
+          pushNotification(state, t('casino.cashoutFailedTitle'), res.error ?? t('inventory.actionFailed'), 'danger');
         }
         break;
       }
@@ -630,7 +636,7 @@ export class CasinoPanel {
         const res = BlackjackEngine.startRound(state, bet);
         if (!res.ok) {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Blackjack', res.error ?? 'Cannot deal.', 'danger');
+          pushNotification(state, t('casino.tabBlackjack'), res.error ?? t('casino.cannotDeal'), 'danger');
           return;
         }
         eventBus.emit('sound:play', { key: 'card_deal' });
@@ -673,7 +679,7 @@ export class CasinoPanel {
         const res = BlackjackEngine.doubleDown(state);
         if (!res.ok) {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Blackjack', res.error ?? 'Cannot double.', 'warning');
+          pushNotification(state, t('casino.tabBlackjack'), res.error ?? t('casino.cannotDouble'), 'warning');
           return;
         }
         eventBus.emit('sound:play', { key: 'chip_bet' });
@@ -690,7 +696,7 @@ export class CasinoPanel {
         const res = BlackjackEngine.split(state);
         if (!res.ok) {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Blackjack', res.error ?? 'Cannot split.', 'warning');
+          pushNotification(state, t('casino.tabBlackjack'), res.error ?? t('casino.cannotSplit'), 'warning');
           return;
         }
         eventBus.emit('sound:play', { key: 'chip_bet' });
@@ -750,7 +756,7 @@ export class CasinoPanel {
         const result = RouletteEngine.spin(state, this.rouletteBets);
         if (!result.ok) {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, 'Roulette', result.error ?? 'Cannot spin.', 'danger');
+          pushNotification(state, t('casino.tabRoulette'), result.error ?? t('casino.cannotSpin'), 'danger');
           return;
         }
         this.lastRouletteBets = this.rouletteBets.map((b) => ({ ...b }));
@@ -774,16 +780,19 @@ export class CasinoPanel {
       eventBus.emit('sound:play', { key: 'win' });
       pushNotification(
         state,
-        'Blackjack Win!',
-        `Won ${round.totalPayout.toFixed(2)} Chips (Net +${net.toFixed(2)}).`,
+        t('casino.bjWinTitle'),
+        t('casino.bjWinMsg', {
+          payout: formatNumber(round.totalPayout, 2),
+          net: `+${formatNumber(net, 2)}`,
+        }),
         'success',
       );
     } else if (round.totalPayout === round.totalWager) {
       eventBus.emit('sound:play', { key: 'coin' });
       pushNotification(
         state,
-        'Blackjack Push',
-        `Returned ${round.totalPayout.toFixed(2)} Chips.`,
+        t('casino.bjPushTitle'),
+        t('casino.bjPushMsg', { payout: formatNumber(round.totalPayout, 2) }),
         'info',
       );
     } else {
@@ -818,18 +827,18 @@ export class CasinoPanel {
 
     const tick = (now: number): void => {
       const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / durationMs);
+      const progress = Math.min(1, elapsed / durationMs);
       // Cubic ease-out
-      const ease = 1 - Math.pow(1 - t, 3);
+      const ease = 1 - Math.pow(1 - progress, 3);
 
       this.wheelAngleDeg = startWheel + (endWheel - startWheel) * ease;
       this.ballAngleDeg = startBall + (endBall - startBall) * ease;
       // Ball drops from outer rim (114) into pocket track (91)
-      this.ballRadius = t < 0.65 ? 114 : 114 - ((t - 0.65) / 0.35) * 23;
+      this.ballRadius = progress < 0.65 ? 114 : 114 - ((progress - 0.65) / 0.35) * 23;
 
       this.updateWheelSvgTransform();
 
-      if (t < 1) {
+      if (progress < 1) {
         this.spinAnimId = requestAnimationFrame(tick);
       } else {
         this.isSpinning = false;
@@ -840,10 +849,14 @@ export class CasinoPanel {
 
         if ((result.totalPayout ?? 0) > 0) {
           eventBus.emit('sound:play', { key: 'win' });
+          const colLabel = t(`casino.color_${result.color ?? 'green'}`);
           pushNotification(
             state,
-            `Roulette #${winningNumber} (${result.color?.toUpperCase()})`,
-            `Payout: ${result.totalPayout!.toFixed(2)} Chips (Net ${result.netProfit! >= 0 ? '+' : ''}${result.netProfit!.toFixed(2)})`,
+            t('casino.rlResultTitle', { num: winningNumber, color: colLabel }),
+            t('casino.rlResultMsg', {
+              payout: formatNumber(result.totalPayout!, 2),
+              net: `${result.netProfit! >= 0 ? '+' : ''}${formatNumber(result.netProfit!, 2)}`,
+            }),
             result.netProfit! >= 0 ? 'success' : 'info',
           );
         } else {
@@ -902,11 +915,11 @@ export class CasinoPanel {
           <div class="casino-balances">
             <div class="casino-bal-pill">
               <span class="casino-bal-label">${t('casino.cash')}</span>
-              <span class="casino-bal-val" data-casino-cash>${formatUsd(state.cash)}</span>
+              <span class="casino-bal-val ltr-num" data-casino-cash>${formatUsd(state.cash)}</span>
             </div>
             <div class="casino-bal-pill">
               <span class="casino-bal-label">${t('casino.chips')}</span>
-              <span class="casino-bal-val chips" data-casino-chips>${casino.chips.toFixed(2)} CHIPS</span>
+              <span class="casino-bal-val chips ltr-num" data-casino-chips>${formatNumber(casino.chips, 2)} ${escapeHtml(t('casino.chipsUnit'))}</span>
             </div>
           </div>
           <div class="casino-tabs">
@@ -1010,10 +1023,10 @@ export class CasinoPanel {
   private renderChipSelector(): string {
     return `
       <div class="casino-chip-row">
-        <span style="font-size:12px; color:#94a3b8;">Chip:</span>
+        <span style="font-size:12px; color:#94a3b8;">${escapeHtml(t('casino.chipLabel'))}:</span>
         ${CHIP_DENOMINATIONS.map(
           (val) => `
-          <button class="casino-chip casino-chip-${val} ${this.selectedChip === val ? 'selected' : ''}"
+          <button class="casino-chip casino-chip-${val} ltr-num ${this.selectedChip === val ? 'selected' : ''}"
             data-casino-action="select-chip" data-chip="${val}">$${val}</button>
         `,
         ).join('')}
@@ -1033,7 +1046,7 @@ export class CasinoPanel {
             this.renderCard(c, round.dealerHoleHidden && idx === 1),
           )
           .join('')
-      : '<span style="color:#a7f3d0; font-size:12px;">Place a bet and click Deal.</span>';
+      : `<span style="color:#a7f3d0; font-size:12px;">${escapeHtml(t('casino.bjDealPrompt'))}</span>`;
 
     const dealerTotalLabel = round
       ? round.dealerHoleHidden
@@ -1046,12 +1059,13 @@ export class CasinoPanel {
           .map((h, idx) => {
             const ev = evaluateBlackjackHand(h.cards, h.isFromSplit);
             const isActive = inTurn && idx === round.activeHandIndex;
+            const outLabel = t(`casino.outcome.${h.outcome}`);
             return `
               <div class="bj-hand-box ${isActive ? 'active' : ''}">
                 <div class="bj-zone-label">
-                  <span>Hand ${round.hands.length > 1 ? idx + 1 : ''} • ${ev.total}${ev.isSoft ? ' (Soft)' : ''}</span>
-                  <span>Bet: ${h.bet.toFixed(2)}</span>
-                  <span class="bj-outcome-badge bj-outcome-${h.outcome}">${h.outcome}</span>
+                  <span>${escapeHtml(t('casino.handLabel', { num: round.hands.length > 1 ? idx + 1 : '' }))} • <span class="ltr-num">${formatNumber(ev.total, 0)}</span>${ev.isSoft ? ` (${escapeHtml(t('casino.softLabel'))})` : ''}</span>
+                  <span>${escapeHtml(t('casino.bet'))}: <span class="ltr-num">${formatNumber(h.bet, 2)}</span></span>
+                  <span class="bj-outcome-badge bj-outcome-${h.outcome}">${escapeHtml(outLabel)}</span>
                 </div>
                 <div class="bj-cards-row">
                   ${h.cards.map((c) => this.renderCard(c, false)).join('')}
@@ -1069,12 +1083,12 @@ export class CasinoPanel {
       <div class="bj-table">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="font-size:12px; color:#a7f3d0;">
-            Shoe: <strong>${casino.blackjackShoe.length}</strong> / ${rules.deckCount * 52} cards
-            • ${rules.dealerStandsOnSoft17 ? 'Dealer Stands Soft 17' : 'Dealer Hits Soft 17'}
-            • BJ Pays 3:2
+            ${escapeHtml(t('casino.shoeLabel'))}: <strong class="ltr-num">${formatNumber(casino.blackjackShoe.length, 0)} / ${formatNumber(rules.deckCount * 52, 0)}</strong>
+            • ${escapeHtml(rules.dealerStandsOnSoft17 ? t('casino.s17Stand') : t('casino.s17Hit'))}
+            • ${escapeHtml(t('casino.bjPays'))}
           </div>
           <button class="btn" data-casino-action="bj-toggle-rules">
-            ${this.showBjRules ? 'Hide Rules' : 'Rules'}
+            ${escapeHtml(this.showBjRules ? t('casino.hideRules') : t('casino.rulesBtn'))}
           </button>
         </div>
 
@@ -1082,15 +1096,15 @@ export class CasinoPanel {
           this.showBjRules
             ? `<div class="casino-card-box" style="background:rgba(15,23,42,0.85);">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                  <span style="font-size:12px;">Dealer on Soft 17: <strong>${rules.dealerStandsOnSoft17 ? 'Stand (S17)' : 'Hit (H17)'}</strong></span>
-                  <button class="btn" data-casino-action="bj-toggle-s17" ${inTurn ? 'disabled' : ''}>Toggle S17 / H17</button>
+                  <span style="font-size:12px;">${escapeHtml(t('casino.dealerSoft17Label'))}: <strong>${escapeHtml(rules.dealerStandsOnSoft17 ? t('casino.standS17') : t('casino.hitH17'))}</strong></span>
+                  <button class="btn" data-casino-action="bj-toggle-s17" ${inTurn ? 'disabled' : ''}>${escapeHtml(t('casino.toggleS17'))}</button>
                 </div>
               </div>`
             : ''
         }
 
         <div>
-          <div class="bj-zone-label">Dealer Hand • Total: <strong>${dealerTotalLabel}</strong></div>
+          <div class="bj-zone-label">${escapeHtml(t('casino.dealerHand'))} • ${escapeHtml(t('casino.totalLabel'))}: <strong class="ltr-num">${escapeHtml(dealerTotalLabel)}</strong></div>
           <div class="bj-cards-row">${dealerCardsHtml}</div>
         </div>
 
@@ -1228,11 +1242,11 @@ export class CasinoPanel {
     const resultBanner =
       !this.isSpinning && this.lastSpinResult?.ok
         ? `<div style="font-size:12px; padding:6px 10px; border-radius:6px; background:rgba(15,23,42,0.85); border:1px solid rgba(251,191,36,0.4);">
-            Last Spin: <strong>#${this.lastSpinResult.winningNumber} (${this.lastSpinResult.color?.toUpperCase()})</strong>
-            • Payout: <strong style="color:#fbbf24;">${this.lastSpinResult.totalPayout?.toFixed(2)} Chips</strong>
+            ${escapeHtml(t('casino.lastSpinLabel'))}: <strong class="ltr-num">#${this.lastSpinResult.winningNumber} (${t(`casino.color_${this.lastSpinResult.color ?? 'green'}`)})</strong>
+            • ${escapeHtml(t('casino.payout'))}: <strong class="ltr-num" style="color:#fbbf24;">${formatNumber(this.lastSpinResult.totalPayout ?? 0, 2)} ${escapeHtml(t('casino.chipsUnit'))}</strong>
           </div>`
         : this.isSpinning
-          ? '<div style="font-size:12px; color:#fbbf24;">Wheel spinning...</div>'
+          ? `<div style="font-size:12px; color:#fbbf24;">${escapeHtml(t('casino.spinning'))}</div>`
           : '';
 
     return `
@@ -1240,23 +1254,23 @@ export class CasinoPanel {
         <div class="rl-wheel-wrap">
           ${this.renderRouletteWheelSvg()}
           ${resultBanner}
-          <div class="rl-recent-strip">${recentHtml || '<span style="font-size:11px; color:#a7f3d0;">No spins yet</span>'}</div>
+          <div class="rl-recent-strip ltr-num">${recentHtml || `<span style="font-size:11px; color:#a7f3d0;">${escapeHtml(t('casino.noSpins'))}</span>`}</div>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:10px;">
           <div class="rl-felt">
             <div class="rl-board-grid">${gridCells.join('')}</div>
             <div class="rl-outside-row">
-              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="1">1st 12 ${this.renderBetBadge('dozen', 1)}</button>
-              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="2">2nd 12 ${this.renderBetBadge('dozen', 2)}</button>
-              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="3">3rd 12 ${this.renderBetBadge('dozen', 3)}</button>
+              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="1">${escapeHtml(t('casino.rlDozen1'))} ${this.renderBetBadge('dozen', 1)}</button>
+              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="2">${escapeHtml(t('casino.rlDozen2'))} ${this.renderBetBadge('dozen', 2)}</button>
+              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="dozen" data-bet-value="3">${escapeHtml(t('casino.rlDozen3'))} ${this.renderBetBadge('dozen', 3)}</button>
             </div>
             <div class="rl-outside-row-6">
               <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="low">1-18 ${this.renderBetBadge('low')}</button>
-              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="even">EVEN ${this.renderBetBadge('even')}</button>
-              <button class="rl-cell red" data-casino-action="rl-place-bet" data-bet-type="red">RED ${this.renderBetBadge('red')}</button>
-              <button class="rl-cell black" data-casino-action="rl-place-bet" data-bet-type="black">BLACK ${this.renderBetBadge('black')}</button>
-              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="odd">ODD ${this.renderBetBadge('odd')}</button>
+              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="even">${escapeHtml(t('casino.rlEven'))} ${this.renderBetBadge('even')}</button>
+              <button class="rl-cell red" data-casino-action="rl-place-bet" data-bet-type="red">${escapeHtml(t('casino.color_red'))} ${this.renderBetBadge('red')}</button>
+              <button class="rl-cell black" data-casino-action="rl-place-bet" data-bet-type="black">${escapeHtml(t('casino.color_black'))} ${this.renderBetBadge('black')}</button>
+              <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="odd">${escapeHtml(t('casino.rlOdd'))} ${this.renderBetBadge('odd')}</button>
               <button class="rl-cell outside" data-casino-action="rl-place-bet" data-bet-type="high">19-36 ${this.renderBetBadge('high')}</button>
             </div>
           </div>

@@ -77,7 +77,10 @@ export class SettingsPanel {
           );
         } else {
           eventBus.emit('sound:play', { key: 'error' });
-          pushNotification(state, t('common.unknown'), 'Invalid or corrupted save JSON.', 'danger');
+          pushNotification(state, t('common.unknown'), t('settings.invalidJson'), 'danger', {
+            titleKey: 'common.unknown',
+            messageKey: 'settings.invalidJson',
+          });
         }
       });
     }
@@ -108,7 +111,7 @@ export class SettingsPanel {
       pushNotification(
         state,
         ok ? t('settings.manualSave') : t('common.unknown'),
-        ok ? t('settings.saveDesc') : 'Could not access storage.',
+        ok ? t('settings.saveDesc') : t('settings.storageError'),
         ok ? 'success' : 'danger',
       );
       eventBus.emit('sound:play', { key: 'click' });
@@ -127,7 +130,10 @@ export class SettingsPanel {
               'success',
             );
           } else {
-            pushNotification(state, t('common.unknown'), 'No valid save found.', 'danger');
+            pushNotification(state, t('common.unknown'), t('settings.noSaveFound'), 'danger', {
+              titleKey: 'common.unknown',
+              messageKey: 'settings.noSaveFound',
+            });
           }
         },
       });

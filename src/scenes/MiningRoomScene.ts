@@ -9,6 +9,8 @@ import { VEHICLE_MAP } from '../data/vehicles';
 import { WORKSTATION_MAP } from '../data/workstations';
 import { eventBus } from '../game/EventBus';
 import { gameController } from '../game/GameController';
+import { t, tItem } from '../i18n';
+import { createPreviewPropertyInstance } from '../systems/PropertySystem';
 import { getCharacterVisualSpec } from '../graphics/CharacterSprites';
 import {
   ISO_SPRITE_ANCHORS,
@@ -42,6 +44,8 @@ import type {
   FloorInstance,
   PlaceableCategory,
   PlacedObject,
+  PropertyInstance,
+  PropertyTierId,
   Rotation,
   YardPlacedObject,
 } from '../types/game';
@@ -68,6 +72,7 @@ interface PlacementState {
   category: PlaceableCategory;
   rotation: Rotation;
   isYard?: boolean;
+  wallSideOverride?: 'left' | 'right';
 }
 
 interface BuildingUndoEntry {
@@ -143,8 +148,10 @@ export class MiningRoomScene extends Phaser.Scene {
   private gridGraphics!: Phaser.GameObjects.Graphics;
   private hoverGraphics!: Phaser.GameObjects.Graphics;
   private ghostLayer!: Phaser.GameObjects.Container;
+  private floatingPnlLayer!: Phaser.GameObjects.Container;
   private ghostSprite?: Phaser.GameObjects.Image;
   private ghostFootprint?: Phaser.GameObjects.Graphics;
+  private previewProp: PropertyInstance | null = null;
 
   private uiLayer!: Phaser.GameObjects.Container;
   private tooltipBg!: Phaser.GameObjects.Rectangle;
@@ -205,12 +212,14 @@ export class MiningRoomScene extends Phaser.Scene {
     this.gridGraphics = this.add.graphics();
     this.hoverGraphics = this.add.graphics();
     this.ghostLayer = this.add.container(0, 0);
+    this.floatingPnlLayer = this.add.container(0, 0).setDepth(5500);
 
     this.worldContainer.add([
       this.roomLayer,
       this.gridGraphics,
       this.hoverGraphics,
       this.ghostLayer,
+      this.floatingPnlLayer,
     ]);
 
     this.uiLayer = this.add.container(0, 0);
@@ -239,9 +248,13 @@ export class MiningRoomScene extends Phaser.Scene {
     return gameController.state.viewMode === 'yard';
   }
 
+  private getDisplayProperty(): PropertyInstance | undefined {
+    return this.previewProp ?? getActiveProperty(gameController.state);
+  }
+
   private getActiveDimensions(): { width: number; height: number } {
     if (this.isYardView()) {
-      const prop = getActiveProperty(gameController.state);
+      const prop = this.getDisplayProperty();
       if (prop) {
         return { width: prop.yard.width, height: prop.yard.height };
       }
@@ -262,10 +275,35 @@ export class MiningRoomScene extends Phaser.Scene {
     const ly = (screenY - this.worldContainer.y) / this.worldScale;
     const gx = Math.floor((lx / (ISO_TILE_W / 2) + ly / (ISO_TILE_H / 2)) / 2);
     const gy = Math.floor((ly / (ISO_TILE_H / 2) - lx / (ISO_TILE_W / 2)) / 2);
-    if (gx < 0 || gy < 0 || gx >= dims.width || gy >= dims.height) {
-      return null;
+    if (gx >= 0 && gy >= 0 && gx < dims.width && gy < dims.height) {
+      return { x: gx, y: gy };
     }
-    return { x: gx, y: gy };
+
+    // Raycast directly onto back-left (gx=0) or back-right (gy=0) walls in interior mode
+    if (!this.isYardView() && dims.width > 0 && dims.height > 0) {
+      if (lx < 0 && lx >= -dims.height * (ISO_TILE_W / 2)) {
+        const gyFloat = -lx / (ISO_TILE_W / 2);
+        const baseY = gyFloat * (ISO_TILE_H / 2);
+        if (ly >= baseY - WALL_HEIGHT && ly <= baseY + 6) {
+          return {
+            x: 0,
+            y: Math.min(dims.height - 1, Math.max(0, Math.floor(gyFloat))),
+          };
+        }
+      }
+      if (lx >= 0 && lx <= dims.width * (ISO_TILE_W / 2)) {
+        const gxFloat = lx / (ISO_TILE_W / 2);
+        const baseY = gxFloat * (ISO_TILE_H / 2);
+        if (ly >= baseY - WALL_HEIGHT && ly <= baseY + 6) {
+          return {
+            x: Math.min(dims.width - 1, Math.max(0, Math.floor(gxFloat))),
+            y: 0,
+          };
+        }
+      }
+    }
+
+    return null;
   }
 
   private createTooltip(): void {
@@ -481,10 +519,16 @@ export class MiningRoomScene extends Phaser.Scene {
       }
 
       const floor = this.getActiveFloor();
-      const prop = getActiveProperty(gameController.state);
+      const prop = this.getDisplayProperty();
       if (!floor && !prop) return;
 
       const grid = this.screenToIsoGrid(pointer.x, pointer.y, floor);
+      if (this.previewProp) {
+        this.selectedInstanceId = null;
+        this.rebuildActionBar();
+        this.drawGridOverlay();
+        return;
+      }
       if (!grid) {
         const now = this.time.now;
         if (now - this.lastOutsideClickMs < 320) {
@@ -629,6 +673,7 @@ export class MiningRoomScene extends Phaser.Scene {
       }),
       eventBus.on('viewMode:changed', () => {
         this.selectedInstanceId = null;
+        this.floatingPnlLayer.removeAll(true);
         this.userZoom = 1;
         this.panOffsetX = 0;
         this.panOffsetY = 0;
@@ -637,8 +682,10 @@ export class MiningRoomScene extends Phaser.Scene {
         this.rebuildActionBar();
       }),
       eventBus.on('property:changed', () => {
+        this.previewProp = null;
         this.selectedInstanceId = null;
         this.empVisualPos.clear();
+        this.floatingPnlLayer.removeAll(true);
         this.undoStack = [];
         this.redoStack = [];
         this.userZoom = 1;
@@ -646,6 +693,36 @@ export class MiningRoomScene extends Phaser.Scene {
         this.panOffsetY = 0;
         this.cancelPlacement(true);
         this.layoutWorld();
+        this.renderRoom();
+        this.rebuildActionBar();
+      }),
+      eventBus.on('property:preview-start', ({ propertyDefId }) => {
+        const preview = createPreviewPropertyInstance(propertyDefId as PropertyTierId);
+        if (!preview) return;
+        this.previewProp = preview;
+        this.selectedInstanceId = null;
+        this.floatingPnlLayer.removeAll(true);
+        this.cancelPlacement(true);
+        this.userZoom = 1;
+        this.panOffsetX = 0;
+        this.panOffsetY = 0;
+        this.layoutWorld();
+        this.renderRoom();
+        this.rebuildActionBar();
+      }),
+      eventBus.on('property:preview-stop', () => {
+        if (!this.previewProp) return;
+        this.previewProp = null;
+        this.selectedInstanceId = null;
+        this.floatingPnlLayer.removeAll(true);
+        this.userZoom = 1;
+        this.panOffsetX = 0;
+        this.panOffsetY = 0;
+        this.layoutWorld();
+        this.renderRoom();
+        this.rebuildActionBar();
+      }),
+      eventBus.on('language:changed', () => {
         this.renderRoom();
         this.rebuildActionBar();
       }),
@@ -686,6 +763,9 @@ export class MiningRoomScene extends Phaser.Scene {
   }
 
   private getActiveFloor(): FloorInstance | undefined {
+    if (this.previewProp) {
+      return this.previewProp.floors[0];
+    }
     const { state } = gameController;
     return (
       state.floors.find((f) => f.instanceId === state.activeFloorId) ??
@@ -810,7 +890,7 @@ export class MiningRoomScene extends Phaser.Scene {
     this.emergencyOverlay = undefined;
 
     if (this.isYardView()) {
-      const prop = getActiveProperty(gameController.state);
+      const prop = this.getDisplayProperty();
       if (!prop) return;
       renderYardScene({
         scene: this,
@@ -856,7 +936,9 @@ export class MiningRoomScene extends Phaser.Scene {
       this.renderPlacedObject(obj, powerOnline);
     }
 
-    this.renderEmployeesOnFloor(floor);
+    if (!this.previewProp) {
+      this.renderEmployeesOnFloor(floor);
+    }
 
     if (!powerOnline) {
       this.drawEmergencyTint(floor);
@@ -1786,7 +1868,7 @@ export class MiningRoomScene extends Phaser.Scene {
 
     if (this.selectedInstanceId) {
       if (this.isYardView()) {
-        const prop = getActiveProperty(gameController.state);
+        const prop = this.getDisplayProperty();
         const sel = prop?.yard.objects.find((o) => o.instanceId === this.selectedInstanceId);
         if (sel) {
           const fp = getYardFootprint(sel.definitionId, sel.category, sel.rotation);
@@ -1808,22 +1890,42 @@ export class MiningRoomScene extends Phaser.Scene {
       const floor = this.getActiveFloor();
       const selected = floor?.objects.find((o) => o.instanceId === this.selectedInstanceId);
       if (selected) {
-        const fp = getObjectFootprint(
-          selected.definitionId,
-          selected.category,
-          selected.rotation,
-        );
         this.gridGraphics.lineStyle(2, 0xfacc15, 0.95);
-        this.gridGraphics.strokePoints(
-          [
-            this.gridToIso(selected.gridX, selected.gridY),
-            this.gridToIso(selected.gridX + fp.width, selected.gridY),
-            this.gridToIso(selected.gridX + fp.width, selected.gridY + fp.height),
-            this.gridToIso(selected.gridX, selected.gridY + fp.height),
-          ],
-          true,
-          true,
-        );
+        if (isWallMountedItem(selected.definitionId, selected.category)) {
+          const baseFp = getObjectFootprint(selected.definitionId, selected.category, 0);
+          const span = Math.max(1, baseFp.width);
+          const side = selected.wallSide ?? (selected.gridX === 0 ? 'left' : 'right');
+          const wallU = selected.wallU ?? (side === 'left' ? selected.gridY : selected.gridX);
+          const wallZ = selected.wallZ ?? 38;
+          const a = side === 'left' ? this.gridToIso(0, wallU) : this.gridToIso(wallU, 0);
+          const b = side === 'left' ? this.gridToIso(0, wallU + span) : this.gridToIso(wallU + span, 0);
+          this.gridGraphics.strokePoints(
+            [
+              { x: a.x, y: a.y - wallZ - 14 },
+              { x: b.x, y: b.y - wallZ - 14 },
+              { x: b.x, y: b.y - Math.max(4, wallZ - 14) },
+              { x: a.x, y: a.y - Math.max(4, wallZ - 14) },
+            ],
+            true,
+            true,
+          );
+        } else {
+          const fp = getObjectFootprint(
+            selected.definitionId,
+            selected.category,
+            selected.rotation,
+          );
+          this.gridGraphics.strokePoints(
+            [
+              this.gridToIso(selected.gridX, selected.gridY),
+              this.gridToIso(selected.gridX + fp.width, selected.gridY),
+              this.gridToIso(selected.gridX + fp.width, selected.gridY + fp.height),
+              this.gridToIso(selected.gridX, selected.gridY + fp.height),
+            ],
+            true,
+            true,
+          );
+        }
       }
     }
   }
@@ -1878,7 +1980,7 @@ export class MiningRoomScene extends Phaser.Scene {
 
   private updateHoverFromPointer(pointer: Phaser.Input.Pointer): void {
     const floor = this.getActiveFloor();
-    const prop = getActiveProperty(gameController.state);
+    const prop = this.getDisplayProperty();
     if (!floor && !prop) {
       this.hoveredGrid = null;
       this.hoverGraphics.clear();
@@ -1919,8 +2021,8 @@ export class MiningRoomScene extends Phaser.Scene {
         const meta = this.getObjectMeta(yHit.definitionId, yHit.category);
         label =
           yHit.category === 'yard_power'
-            ? `${meta.name} [${yHit.enabled ? 'ON' : 'OFF'} • ${Math.round(yHit.condition)}%]`
-            : meta.name;
+            ? `${tItem('all', yHit.definitionId, 'name', meta.name)} [${yHit.enabled ? t('common.on') : t('common.off')} • ${Math.round(yHit.condition)}%]`
+            : tItem('all', yHit.definitionId, 'name', meta.name);
       } else {
         const slot = yard.parkingSlots.find(
           (s) => grid.x >= s.gridX && grid.x < s.gridX + 2 && grid.y >= s.gridY && grid.y < s.gridY + 2,
@@ -1939,9 +2041,9 @@ export class MiningRoomScene extends Phaser.Scene {
               )
             : undefined;
         if (parkedVeh) {
-          label = VEHICLE_MAP[parkedVeh.definitionId]?.name ?? 'Parked Vehicle';
+          label = tItem('vehicles', parkedVeh.definitionId, 'name', VEHICLE_MAP[parkedVeh.definitionId]?.name ?? t('scene.parkedVehicle'));
         } else if (slot) {
-          label = `Parking Bay #${slot.slotIndex + 1}`;
+          label = t('scene.parkingBay', { num: slot.slotIndex + 1 });
         } else if (
           yard.helipad &&
           grid.x >= yard.helipad.gridX &&
@@ -1949,36 +2051,37 @@ export class MiningRoomScene extends Phaser.Scene {
           grid.y >= yard.helipad.gridY &&
           grid.y < yard.helipad.gridY + 3
         ) {
-          label = 'Helipad';
+          label = t('scene.helipad');
         } else if (grid.x === yard.junctionX && grid.y === yard.junctionY) {
-          label = `Electrical Junction (${gameController.state.electricity.status})`;
+          label = `${t('scene.junction')} (${gameController.state.electricity.status})`;
         } else if (grid.x === yard.houseDoorX && grid.y === yard.houseDoorY) {
-          label = 'Facility Entrance';
+          label = t('scene.entrance');
         }
       }
     } else if (floor) {
       const hit = this.findObjectAt(floor, grid.x, grid.y);
       if (hit) {
         const meta = this.getObjectMeta(hit.definitionId, hit.category);
+        const itemLabel = tItem('all', hit.definitionId, 'name', meta.name);
         if (hit.category === 'rack') {
           const installed = (hit.slots ?? []).filter(Boolean).length;
           const total = hit.slots?.length ?? 0;
-          label = `${meta.name} [${installed}/${total} miners]`;
+          label = `${itemLabel} [${installed}/${total}]`;
         } else if (hit.category === 'cooling') {
-          const status = hit.enabled === false ? 'OFF' : 'ON';
-          label = `${meta.name} [${status}]`;
+          const status = hit.enabled === false ? t('common.off') : t('common.on');
+          label = `${itemLabel} [${status}]`;
         } else if (hit.category === 'workstation') {
           const emp = hit.assignedEmployeeId
             ? gameController.state.employees.find((e) => e.instanceId === hit.assignedEmployeeId)
             : undefined;
-          label = emp ? `${meta.name} (${emp.name})` : `${meta.name} (Available)`;
+          label = emp ? `${itemLabel} (${emp.name})` : `${itemLabel} (${t('common.available')})`;
         } else {
-          label = meta.name;
+          label = itemLabel;
         }
       } else if (grid.x === floor.doorX && grid.y === floor.doorY) {
-        label = 'Room Door';
+        label = t('scene.roomDoor');
       } else if (grid.x === floor.panelX && grid.y === floor.panelY) {
-        label = `Electrical Panel (${gameController.state.electricity.status})`;
+        label = `${t('scene.elecPanel')} (${gameController.state.electricity.status})`;
       }
     }
 
@@ -2033,6 +2136,7 @@ export class MiningRoomScene extends Phaser.Scene {
   }
 
   private startPlacement(state: PlacementState): void {
+    if (this.previewProp) return;
     this.placement = state;
     this.ghostLayer.removeAll(true);
 
@@ -2050,11 +2154,12 @@ export class MiningRoomScene extends Phaser.Scene {
     this.ghostLayer.add([this.ghostFootprint, this.ghostSprite]);
 
     this.placementBanner.setVisible(true);
+    const displayName = tItem('all', state.definitionId, 'name', meta.name);
     const hint = isWallMountedItem(state.definitionId, state.category)
-      ? `Mount ${meta.name} on back walls  |  [ESC] Cancel`
+      ? t('scene.mountHint', { name: displayName })
       : state.mode === 'move'
-        ? `Moving ${meta.name}  |  [R] Rotate  |  [ESC] Cancel`
-        : `Placing ${meta.name}  |  [R] Rotate  |  [ESC] Cancel`;
+        ? t('scene.movingHint', { name: displayName })
+        : t('scene.placingHint', { name: displayName });
     this.placementBannerText.setText(hint);
 
     this.drawGridOverlay();
@@ -2062,8 +2167,10 @@ export class MiningRoomScene extends Phaser.Scene {
   }
 
   private beginDragMove(obj: PlacedObject | YardPlacedObject, isYard = false): void {
+    if (this.previewProp) return;
     this.selectedInstanceId = obj.instanceId;
     this.rebuildActionBar();
+    const pObj = obj as PlacedObject;
     this.startPlacement({
       mode: 'move',
       instanceId: obj.instanceId,
@@ -2071,12 +2178,21 @@ export class MiningRoomScene extends Phaser.Scene {
       category: obj.category,
       rotation: obj.rotation,
       isYard,
+      wallSideOverride: pObj.wallSide,
     });
     this.renderRoom();
   }
 
   private rotateActivePlacement(): void {
     if (!this.placement) return;
+    if (isWallMountedItem(this.placement.definitionId, this.placement.category)) {
+      this.placement.wallSideOverride =
+        this.placement.wallSideOverride === 'right' ? 'left' : 'right';
+      eventBus.emit('sound:play', { key: 'click' });
+      this.updateGhostPreview();
+      return;
+    }
+
     const meta = this.getObjectMeta(
       this.placement.definitionId,
       this.placement.category,
@@ -2089,6 +2205,7 @@ export class MiningRoomScene extends Phaser.Scene {
   }
 
   private rotateSelectedObject(): void {
+    if (this.previewProp) return;
     if (this.isYardView()) {
       const prop = getActiveProperty(gameController.state);
       const yObj = prop?.yard.objects.find((o) => o.instanceId === this.selectedInstanceId);
@@ -2122,6 +2239,51 @@ export class MiningRoomScene extends Phaser.Scene {
 
     const obj = floor.objects.find((o) => o.instanceId === this.selectedInstanceId);
     if (!obj) return;
+
+    // Wall-mounted items rotate by flipping between the left wall and right wall
+    if (isWallMountedItem(obj.definitionId, obj.category)) {
+      const fp = getObjectFootprint(obj.definitionId, obj.category, 0);
+      const span = Math.max(1, fp.width);
+      const prevSide = obj.wallSide ?? (obj.gridX === 0 ? 'left' : 'right');
+      const prevU = obj.wallU ?? (prevSide === 'left' ? obj.gridY : obj.gridX);
+      const nextSide: 'left' | 'right' = prevSide === 'left' ? 'right' : 'left';
+      const maxU = Math.max(0.25, (nextSide === 'left' ? floor.height : floor.width) - span - 0.25);
+      const nextU = Phaser.Math.Clamp(prevU, 0.25, maxU);
+      const nextX = nextSide === 'left' ? 0 : Math.floor(nextU);
+      const nextY = nextSide === 'right' ? 0 : Math.floor(nextU);
+
+      const res = movePlacedObject(
+        gameController.state,
+        floor.instanceId,
+        obj.instanceId,
+        nextX,
+        nextY,
+        obj.rotation,
+        { wallSide: nextSide, wallU: nextU, wallZ: obj.wallZ ?? 38 },
+      );
+      if (res.ok) {
+        this.pushUndoEntry({
+          kind: 'floor',
+          floorId: floor.instanceId,
+          instanceId: obj.instanceId,
+          prevX: obj.gridX,
+          prevY: obj.gridY,
+          prevRot: obj.rotation,
+          prevWallSide: prevSide,
+          prevWallU: prevU,
+          nextX,
+          nextY,
+          nextRot: obj.rotation,
+          nextWallSide: nextSide,
+          nextWallU: nextU,
+        });
+        eventBus.emit('sound:play', { key: 'move' });
+        eventBus.emit('state:changed', gameController.state);
+      } else {
+        eventBus.emit('sound:play', { key: 'error' });
+      }
+      return;
+    }
 
     const meta = this.getObjectMeta(obj.definitionId, obj.category);
     if (!meta.rotatable) return;
@@ -2162,9 +2324,17 @@ export class MiningRoomScene extends Phaser.Scene {
     category: PlaceableCategory,
     gx: number,
     gy: number,
+    preferredSide?: 'left' | 'right',
   ): { wallSide: 'left' | 'right'; wallU: number; wallZ: number } | null {
     const fp = getObjectFootprint(defId, category, 0);
     const span = Math.max(1, fp.width);
+
+    if (gx === 0 && gy === 0) {
+      const side = preferredSide ?? 'left';
+      const maxU = (side === 'left' ? floor.height : floor.width) - span - 0.25;
+      const wallU = Phaser.Math.Clamp(0.25, 0.25, Math.max(0.25, maxU));
+      return { wallSide: side, wallU, wallZ: 38 };
+    }
     if (gx === 0) {
       const wallU = Phaser.Math.Clamp(gy, 0.25, Math.max(0.25, floor.height - span - 0.25));
       return { wallSide: 'left', wallU, wallZ: 38 };
@@ -2234,12 +2404,14 @@ export class MiningRoomScene extends Phaser.Scene {
 
     if (isWallMountedItem(this.placement.definitionId, this.placement.category)) {
       const fp = getObjectFootprint(this.placement.definitionId, this.placement.category, 0);
+      const span = Math.max(1, fp.width);
       const resolved = this.resolveWallHover(
         floor,
         this.placement.definitionId,
         this.placement.category,
         this.hoveredGrid.x,
         this.hoveredGrid.y,
+        this.placement.wallSideOverride,
       );
       const valid = Boolean(
         resolved &&
@@ -2254,8 +2426,9 @@ export class MiningRoomScene extends Phaser.Scene {
           ),
       );
       const meta = this.getObjectMeta(this.placement.definitionId, this.placement.category);
+      let pts: { x: number; y: number }[];
       if (resolved) {
-        const uMid = resolved.wallU + Math.max(1, fp.width) * 0.5;
+        const uMid = resolved.wallU + span * 0.5;
         const base =
           resolved.wallSide === 'left' ? this.gridToIso(0, uMid) : this.gridToIso(uMid, 0);
         const orientedKey = `iso_${meta.spriteKey}_${resolved.wallSide === 'left' ? 'l' : 'r'}`;
@@ -2266,16 +2439,27 @@ export class MiningRoomScene extends Phaser.Scene {
           .setPosition(Math.round(base.x), Math.round(base.y - resolved.wallZ))
           .setFlipX(false)
           .setTint(valid ? 0x4ade80 : 0xef4444);
+
+        const gx0 = resolved.wallSide === 'left' ? 0 : resolved.wallU;
+        const gy0 = resolved.wallSide === 'right' ? 0 : resolved.wallU;
+        const fw = resolved.wallSide === 'left' ? 1 : span;
+        const fh = resolved.wallSide === 'left' ? span : 1;
+        pts = [
+          this.gridToIso(gx0, gy0),
+          this.gridToIso(gx0 + fw, gy0),
+          this.gridToIso(gx0 + fw, gy0 + fh),
+          this.gridToIso(gx0, gy0 + fh),
+        ];
       } else {
         const c = this.gridToIso(this.hoveredGrid.x + 0.5, this.hoveredGrid.y + 0.5);
         this.ghostSprite.setPosition(Math.round(c.x), Math.round(c.y - 24)).setTint(0xef4444);
+        pts = [
+          this.gridToIso(this.hoveredGrid.x, this.hoveredGrid.y),
+          this.gridToIso(this.hoveredGrid.x + 1, this.hoveredGrid.y),
+          this.gridToIso(this.hoveredGrid.x + 1, this.hoveredGrid.y + 1),
+          this.gridToIso(this.hoveredGrid.x, this.hoveredGrid.y + 1),
+        ];
       }
-      const pts = [
-        this.gridToIso(this.hoveredGrid.x, this.hoveredGrid.y),
-        this.gridToIso(this.hoveredGrid.x + 1, this.hoveredGrid.y),
-        this.gridToIso(this.hoveredGrid.x + 1, this.hoveredGrid.y + 1),
-        this.gridToIso(this.hoveredGrid.x, this.hoveredGrid.y + 1),
-      ];
       this.ghostFootprint.clear();
       this.ghostFootprint.fillStyle(valid ? 0x22c55e : 0xef4444, 0.28);
       this.ghostFootprint.fillPoints(pts, true);
@@ -2373,7 +2557,14 @@ export class MiningRoomScene extends Phaser.Scene {
 
     const wallMounted = isWallMountedItem(current.definitionId, current.category);
     const wallCoords = wallMounted
-      ? this.resolveWallHover(floor, current.definitionId, current.category, gridX, gridY) ?? undefined
+      ? this.resolveWallHover(
+          floor,
+          current.definitionId,
+          current.category,
+          gridX,
+          gridY,
+          current.wallSideOverride,
+        ) ?? undefined
       : undefined;
 
     if (current.mode === 'inventory') {
@@ -2389,11 +2580,16 @@ export class MiningRoomScene extends Phaser.Scene {
       );
       if (res.ok) {
         const fp = getObjectFootprint(current.definitionId, current.category, current.rotation);
+        const span = Math.max(1, fp.width);
+        const fx = wallCoords ? (wallCoords.wallSide === 'left' ? 0 : Math.floor(wallCoords.wallU)) : gridX;
+        const fy = wallCoords ? (wallCoords.wallSide === 'right' ? 0 : Math.floor(wallCoords.wallU)) : gridY;
+        const fw = wallCoords ? (wallCoords.wallSide === 'left' ? 1 : span) : fp.width;
+        const fh = wallCoords ? (wallCoords.wallSide === 'left' ? span : 1) : fp.height;
         this.placement = null;
         this.ghostLayer.removeAll(true);
         this.placementBanner.setVisible(false);
         eventBus.emit('state:changed', gameController.state);
-        this.flashPlacementDiamond(gridX, gridY, fp.width, fp.height);
+        this.flashPlacementDiamond(fx, fy, fw, fh);
       } else {
         eventBus.emit('sound:play', { key: 'error' });
       }
@@ -2439,12 +2635,17 @@ export class MiningRoomScene extends Phaser.Scene {
         });
       }
       const fp = getObjectFootprint(current.definitionId, current.category, current.rotation);
+      const span = Math.max(1, fp.width);
+      const fx = wallCoords ? (wallCoords.wallSide === 'left' ? 0 : Math.floor(wallCoords.wallU)) : gridX;
+      const fy = wallCoords ? (wallCoords.wallSide === 'right' ? 0 : Math.floor(wallCoords.wallU)) : gridY;
+      const fw = wallCoords ? (wallCoords.wallSide === 'left' ? 1 : span) : fp.width;
+      const fh = wallCoords ? (wallCoords.wallSide === 'left' ? span : 1) : fp.height;
       eventBus.emit('sound:play', { key: 'move' });
       this.placement = null;
       this.ghostLayer.removeAll(true);
       this.placementBanner.setVisible(false);
       eventBus.emit('state:changed', gameController.state);
-      this.flashPlacementDiamond(gridX, gridY, fp.width, fp.height);
+      this.flashPlacementDiamond(fx, fy, fw, fh);
     } else {
       eventBus.emit('sound:play', { key: 'error' });
     }
@@ -2503,7 +2704,7 @@ export class MiningRoomScene extends Phaser.Scene {
 
   private rebuildActionBar(): void {
     this.actionBar.removeAll(true);
-    if (!this.selectedInstanceId || this.placement) {
+    if (!this.selectedInstanceId || this.placement || this.previewProp) {
       this.actionBar.setVisible(false);
       return;
     }
@@ -2523,13 +2724,14 @@ export class MiningRoomScene extends Phaser.Scene {
     }
 
     const meta = this.getObjectMeta(obj.definitionId, obj.category);
+    const displayName = tItem('all', obj.definitionId, 'name', meta.name);
     const buttons: { label: string; color: number; onClick: () => void }[] = [];
 
     if (isYard) {
       const yObj = obj as YardPlacedObject;
       if (yObj.category === 'yard_power') {
         buttons.push({
-          label: yObj.enabled ? 'Turn Off' : 'Turn On',
+          label: yObj.enabled ? t('scene.turnOff') : t('scene.turnOn'),
           color: 0x0e7490,
           onClick: () => {
             toggleYardPowerEquipment(gameController.state, yObj.instanceId);
@@ -2538,7 +2740,7 @@ export class MiningRoomScene extends Phaser.Scene {
         });
         if (yObj.condition < 99.5) {
           buttons.push({
-            label: 'Repair',
+            label: t('scene.repair'),
             color: 0x15803d,
             onClick: () => {
               repairYardPowerEquipment(gameController.state, yObj.instanceId);
@@ -2549,18 +2751,18 @@ export class MiningRoomScene extends Phaser.Scene {
       }
       if (meta.rotatable) {
         buttons.push({
-          label: 'Rotate',
+          label: t('scene.rotate'),
           color: 0x334155,
           onClick: () => this.rotateSelectedObject(),
         });
       }
       buttons.push({
-        label: 'Move',
+        label: t('scene.move'),
         color: 0x334155,
         onClick: () => this.beginDragMove(yObj, true),
       });
       buttons.push({
-        label: 'Store',
+        label: t('scene.store'),
         color: 0x7f1d1d,
         onClick: () => {
           removeYardObjectToInventory(gameController.state, yObj.instanceId);
@@ -2570,13 +2772,17 @@ export class MiningRoomScene extends Phaser.Scene {
       });
       const quote = quotePlacedObjectResale(gameController.state, yObj);
       buttons.push({
-        label: `Sell ${formatUsd(quote.salePrice, 0)}`,
+        label: `${t('common.sell')} ${formatUsd(quote.salePrice, 0)}`,
         color: 0xb45309,
         onClick: () => {
           showConfirmDialog({
-            title: 'Confirm Asset Sale',
-            message: `Sell ${meta.name} for ${formatUsd(quote.salePrice)} (${Math.round(quote.depreciationRate * 100)}% depreciation)?`,
-            confirmLabel: 'Sell',
+            title: t('selling.confirmSellTitle'),
+            message: t('selling.confirmSellMsg', {
+              name: displayName,
+              price: formatUsd(quote.salePrice),
+              pct: Math.round(quote.depreciationRate * 100),
+            }),
+            confirmLabel: t('common.sell'),
             danger: true,
             onConfirm: () => {
               sellYardObject(gameController.state, yObj.instanceId);
@@ -2590,7 +2796,7 @@ export class MiningRoomScene extends Phaser.Scene {
       const pObj = obj as PlacedObject;
       if (pObj.category === 'rack') {
         buttons.push({
-          label: 'Open Rack',
+          label: t('scene.openRack'),
           color: 0x0e7490,
           onClick: () => {
             eventBus.emit('rack:selected', {
@@ -2601,7 +2807,7 @@ export class MiningRoomScene extends Phaser.Scene {
         });
       } else if (pObj.category === 'cooling') {
         buttons.push({
-          label: pObj.enabled === false ? 'Turn On' : 'Turn Off',
+          label: pObj.enabled === false ? t('scene.turnOn') : t('scene.turnOff'),
           color: 0x0e7490,
           onClick: () => {
             toggleCooling(gameController.state, floor.instanceId, pObj.instanceId);
@@ -2610,22 +2816,22 @@ export class MiningRoomScene extends Phaser.Scene {
         });
       }
 
-      if (meta.rotatable) {
+      if (meta.rotatable || isWallMountedItem(pObj.definitionId, pObj.category)) {
         buttons.push({
-          label: 'Rotate',
+          label: t('scene.rotate'),
           color: 0x334155,
           onClick: () => this.rotateSelectedObject(),
         });
       }
 
       buttons.push({
-        label: 'Move',
+        label: t('scene.move'),
         color: 0x334155,
         onClick: () => this.beginDragMove(pObj, false),
       });
 
       buttons.push({
-        label: 'Store',
+        label: t('scene.store'),
         color: 0x7f1d1d,
         onClick: () => {
           removePlacedToInventory(gameController.state, floor.instanceId, pObj.instanceId);
@@ -2636,13 +2842,17 @@ export class MiningRoomScene extends Phaser.Scene {
 
       const quote = quotePlacedObjectResale(gameController.state, pObj);
       buttons.push({
-        label: `Sell ${formatUsd(quote.salePrice, 0)}`,
+        label: `${t('common.sell')} ${formatUsd(quote.salePrice, 0)}`,
         color: 0xb45309,
         onClick: () => {
           showConfirmDialog({
-            title: 'Confirm Asset Sale',
-            message: `Sell ${meta.name} for ${formatUsd(quote.salePrice)} (${Math.round(quote.depreciationRate * 100)}% depreciation)?`,
-            confirmLabel: 'Sell',
+            title: t('selling.confirmSellTitle'),
+            message: t('selling.confirmSellMsg', {
+              name: displayName,
+              price: formatUsd(quote.salePrice),
+              pct: Math.round(quote.depreciationRate * 100),
+            }),
+            confirmLabel: t('common.sell'),
             danger: true,
             onConfirm: () => {
               sellPlacedObject(gameController.state, floor.instanceId, pObj.instanceId);
@@ -2816,7 +3026,13 @@ export class MiningRoomScene extends Phaser.Scene {
       this.roomLayer.add(sprite);
 
       const labelColor =
-        emp.role === 'manager' ? '#c084fc' : emp.role === 'trader' ? '#fbbf24' : '#38bdf8';
+        emp.role === 'manager'
+          ? '#c084fc'
+          : emp.role === 'trader'
+            ? '#fbbf24'
+            : emp.role === 'accountant'
+              ? '#4ade80'
+              : '#38bdf8';
       const label = this.add
         .text(Math.round(pos.x), Math.round(pos.y - 58), emp.name.split(' ')[0], {
           fontFamily: 'monospace',
@@ -2865,10 +3081,12 @@ export class MiningRoomScene extends Phaser.Scene {
     traderId: string;
     name: string;
     pnl: number;
+    totalPnl?: number;
+    coin?: string;
     deskX: number;
     deskY: number;
   }): void {
-    if (this.isYardView()) return;
+    if (this.isYardView() || this.previewProp) return;
     const emp = gameController.state.employees.find((e) => e.instanceId === payload.traderId);
     const activeFloor = this.getActiveFloor();
     if (emp && activeFloor && emp.floorId !== activeFloor.instanceId) return;
@@ -2877,30 +3095,35 @@ export class MiningRoomScene extends Phaser.Scene {
     const gy = emp ? emp.gridY : payload.deskY;
     const worldPt = this.gridToIso(gx + 0.5, gy + 0.5);
 
-    const sign = payload.pnl >= 0 ? '+' : '-';
+    const totalVal = Number.isFinite(payload.totalPnl) ? Number(payload.totalPnl) : payload.pnl;
+    const sign = totalVal >= 0 ? '+' : '-';
+    const totalLabel = gameController.state.language === 'fa' ? 'کل' : 'Total';
+    const fontFamily = gameController.state.language === 'fa' ? 'Vazirmatn, monospace' : 'monospace';
     const text = this.add
       .text(
         Math.round(worldPt.x),
-        Math.round(worldPt.y - 56),
-        `${sign}${formatUsd(Math.abs(payload.pnl))}`,
+        Math.round(worldPt.y - 68),
+        `${totalLabel}: ${sign}${formatUsd(Math.abs(totalVal))}`,
         {
-          fontFamily: 'monospace',
+          fontFamily,
           fontSize: '12px',
           fontStyle: 'bold',
-          color: payload.pnl >= 0 ? '#4ade80' : '#f87171',
+          color: totalVal >= 0 ? '#4ade80' : '#f87171',
+          backgroundColor: 'rgba(2, 6, 23, 0.78)',
+          padding: { x: 5, y: 2 },
           stroke: '#020617',
-          strokeThickness: 3,
+          strokeThickness: 2,
         },
       )
       .setOrigin(0.5, 1)
-      .setDepth(5000);
-    this.roomLayer.add(text);
+      .setDepth(5500);
+    this.floatingPnlLayer.add(text);
 
     this.tweens.add({
       targets: text,
-      y: text.y - 28,
+      y: text.y - 30,
       alpha: 0,
-      duration: 1850,
+      duration: 2400,
       ease: 'Cubic.Out',
       onComplete: () => text.destroy(),
     });

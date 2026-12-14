@@ -76,6 +76,7 @@ export interface MachineDefinition {
   targetCoin: CryptoId;
   spriteKey: string;
   tier: number;
+  rewardOnly?: boolean;
 }
 
 export interface RackDefinition {
@@ -302,6 +303,8 @@ export interface AchievementDefinition {
   name: string;
   description: string;
   rewardCash: number;
+  rewardMachineDefId?: string;
+  difficulty?: 'easy' | 'medium' | 'hard' | 'legendary';
   iconKey: string;
 }
 
@@ -432,8 +435,8 @@ export interface InventoryState {
   foods: Record<string, number>;
 }
 
-export type EmployeeRole = 'technician' | 'trader' | 'manager';
-export type CharacterSpriteVariant = 'it_tech' | 'cap_worker' | 'trader_suit' | 'manager';
+export type EmployeeRole = 'technician' | 'trader' | 'manager' | 'accountant';
+export type CharacterSpriteVariant = 'it_tech' | 'cap_worker' | 'trader_suit' | 'manager' | 'accountant';
 export type CharacterDirection = 'front' | 'back' | 'left' | 'right';
 export type EmployeeAnimState = 'idle' | 'walk' | 'sit' | 'work' | 'repair' | 'trade';
 export type EmployeeTaskType =
@@ -441,7 +444,11 @@ export type EmployeeTaskType =
   | 'walking_to_desk'
   | 'walking_to_machine'
   | 'approaching_machine'
+  | 'walking_to_power_equipment'
+  | 'walking_to_panel'
   | 'repairing'
+  | 'repairing_power'
+  | 'resetting_breaker'
   | 'repair_complete'
   | 'returning_to_workstation'
   | 'working_at_desk'
@@ -471,6 +478,7 @@ export interface EmployeeInstance {
   taskType: EmployeeTaskType;
   targetMachineId: string | null;
   targetRackId: string | null;
+  targetYardPowerId?: string | null;
   repairProgress: number; // 0 - 1
   skill: number; // 1..10
   repairSpeed: number; // points per hour
@@ -547,6 +555,7 @@ export interface TraderProfile {
   peakEquityUsd: number;
   positions: Record<CryptoId, { amount: number; costBasisUsd: number }>;
   realizedPnl: number;
+  collectedProfit?: number;
   totalCommissionsPaid: number;
   tradesCount: number;
   winsCount: number;
@@ -613,6 +622,8 @@ export interface MarketEvent {
   id: string;
   title: string;
   description: string;
+  titleKey?: string;
+  descriptionKey?: string;
   coin: CryptoId | 'ALL';
   driftModifier: number;
   volatilityMultiplier: number;
@@ -638,6 +649,7 @@ export interface PortfolioPosition {
   costBasisUsd: number;
   avgEntryPrice: number;
   realizedPnlUsd: number;
+  boughtAmount?: number;
 }
 
 export interface MarketTransaction {
@@ -664,11 +676,46 @@ export interface GameTimeState {
   speed: GameSpeed;
 }
 
+export type PlayerAvatarId =
+  | 'avatar_male_1'
+  | 'avatar_male_2'
+  | 'avatar_male_3'
+  | 'avatar_female_1'
+  | 'avatar_female_2'
+  | 'avatar_female_3';
+
+export interface PlayerProfile {
+  name: string;
+  avatarId: PlayerAvatarId;
+}
+
+export interface RevenueBySource {
+  mining: number;
+  manualTrading: number;
+  traders: number;
+  assetSales: number;
+  achievements: number;
+  casino: number;
+}
+
+export interface ExpensesByCategory {
+  hardware: number;
+  electricity: number;
+  payroll: number;
+  commissions: number;
+  repairs: number;
+  properties: number;
+  vehicles: number;
+  foodAndMedical: number;
+  other: number;
+}
+
 export interface PlayerStats {
   totalCoinsMined: Record<CryptoId, number>;
   totalCoinsSold: Record<CryptoId, number>;
   totalTrades: number;
   totalMoneyEarned: number;
+  totalMoneySpent?: number;
   totalElectricityPaid: number;
   totalRealSecondsPlayed: number;
   totalMachinesPurchased: number;
@@ -678,6 +725,8 @@ export interface PlayerStats {
   totalCommissionsPaid?: number;
   totalEquipmentSoldValue?: number;
   totalRepairsCompleted?: number;
+  revenueBySource?: RevenueBySource;
+  expensesByCategory?: ExpensesByCategory;
 }
 
 export interface AudioSettings {
@@ -693,6 +742,10 @@ export interface GameNotification {
   severity: NotificationSeverity;
   timestampMinutes: number;
   read: boolean;
+  titleKey?: string;
+  titleVars?: Record<string, string | number>;
+  messageKey?: string;
+  messageVars?: Record<string, string | number>;
 }
 
 export interface TutorialState {
@@ -704,6 +757,7 @@ export interface TutorialState {
 export interface GameState {
   version: number;
   language: GameLanguage;
+  profile: PlayerProfile;
   playerLevel: number;
   cash: number;
   hunger: number;

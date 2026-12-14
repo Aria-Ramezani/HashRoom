@@ -112,6 +112,22 @@ export function t(
   return str;
 }
 
+const ALL_ITEM_CATEGORIES = [
+  'machines',
+  'racks',
+  'cooling',
+  'workstations',
+  'decorations',
+  'power',
+  'foods',
+  'floors',
+  'roomUpgrades',
+  'floorStyles',
+  'wallpapers',
+  'properties',
+  'vehicles',
+] as const;
+
 /**
  * Translates a catalog item's name or description, falling back cleanly to the item's English definition.
  */
@@ -122,11 +138,14 @@ export function tItem(
   fallback: string,
   lang: GameLanguage = activeLanguage,
 ): string {
-  if (lang === 'en') {
-    const val = resolveKey(DICTS.en, `items.${category}.${id}.${field}`);
-    return val ?? fallback;
+  const cats = category === 'all' ? ALL_ITEM_CATEGORIES : [category];
+  for (const cat of cats) {
+    const val =
+      resolveKey(DICTS[lang], `items.${cat}.${id}.${field}`) ??
+      resolveKey(DICTS.en, `items.${cat}.${id}.${field}`);
+    if (val) return val;
   }
-  return resolveKey(DICTS[lang], `items.${category}.${id}.${field}`) ?? fallback;
+  return fallback;
 }
 
 /**

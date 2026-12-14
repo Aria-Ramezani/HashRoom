@@ -1,7 +1,10 @@
 import { audioManager } from '../audio/AudioManager';
 import { eventBus } from '../game/EventBus';
 import { gameController } from '../game/GameController';
-import { getLanguage, setLanguage, t, type GameLanguage } from '../i18n';
+import { getLanguage, setLanguage, t, tItem, type GameLanguage } from '../i18n';
+import { PROPERTY_MAP } from '../data/properties';
+import { buyProperty, recomputePlayerLevel } from '../systems/PropertySystem';
+import { pushNotification } from '../systems/NotificationSystem';
 import {
   SAVE_SLOT_IDS,
   deleteSaveAsync,
@@ -11,7 +14,7 @@ import {
   loadGameAsync,
   renameSaveSlotAsync,
 } from '../systems/SaveSystem';
-import type { NavSection } from '../types/game';
+import type { NavSection, PropertyTierId } from '../types/game';
 import { localizeDigits } from '../utils/numberFormat';
 import { CameraControls } from './CameraControls';
 import { CasinoPanel } from './CasinoPanel';
@@ -22,7 +25,6 @@ import { MarketPanel } from './MarketPanel';
 import { MiningPanel } from './MiningPanel';
 import { NavBar } from './NavBar';
 import { NotificationToast } from './NotificationToast';
-import { PayrollPanel } from './PayrollPanel';
 import { PropertyPanel } from './PropertyPanel';
 import { QuickInventoryBar } from './QuickInventoryBar';
 import { RackModal } from './RackModal';
@@ -68,7 +70,6 @@ export class UIManager {
   private marketPanel = new MarketPanel();
   private staffPanel = new StaffPanel();
   private tradersPanel = new TradersPanel();
-  private payrollPanel = new PayrollPanel();
   private casinoPanel = new CasinoPanel();
   private electricityPanel = new ElectricityPanel();
   private inventoryPanel = new InventoryPanel();
@@ -84,6 +85,9 @@ export class UIManager {
   private overlayWrapEl: HTMLElement | null = null;
   private panelTitleEl: HTMLElement | null = null;
   private panelBodyEl: HTMLElement | null = null;
+  private previewBannerEl: HTMLElement | null = null;
+  private previewPropertyDefId: PropertyTierId | null = null;
+  private selectLockUntilMs = 0;
   private mainMenuEl: HTMLElement | null = null;
 
   private mounted = false;
@@ -114,7 +118,7 @@ export class UIManager {
       market: this.marketPanel,
       staff: this.staffPanel,
       traders: this.tradersPanel,
-      payroll: this.payrollPanel,
+      payroll: this.staffPanel,
       casino: this.casinoPanel,
       electricity: this.electricityPanel,
       inventory: this.inventoryPanel,
@@ -152,9 +156,21 @@ export class UIManager {
     this.renderAll();
   }
 
-  public setActiveSection(section: NavSection): void {
-    if (this.activeSection === section) {
-      if (section !== 'room') {
+  public setActiveSection(section: NavSection, subTab?: string): void {
+    const resolvedSection: NavSection = section === 'payroll' ? 'staff' : section;
+    if (resolvedSection !== 'room' && this.previewPropertyDefId) {
+      this.previewPropertyDefId = null;
+      this.renderPreviewBanner();
+      eventBus.emit('property:preview-stop');
+    }
+
+    if (this.activeSection === resolvedSection) {
+      if (resolvedSection === 'staff' && subTab === 'payroll') {
+        this.staffPanel.setTab('payroll');
+        this.staffPanel.render(gameController.state);
+        return;
+      }
+      if (resolvedSection !== 'room') {
         this.setActiveSection('room');
       }
       return;
@@ -164,18 +180,21 @@ export class UIManager {
       this.panels[this.activeSection].unmount();
     }
 
-    this.activeSection = section;
+    this.activeSection = resolvedSection;
+    if (section === 'payroll' || (resolvedSection === 'staff' && subTab === 'payroll')) {
+      this.staffPanel.setTab('payroll');
+    }
     eventBus.emit('sound:play', { key: 'click' });
 
     if (!this.overlayWrapEl || !this.panelTitleEl || !this.panelBodyEl) return;
 
-    if (section === 'room') {
+    if (resolvedSection === 'room') {
       this.overlayWrapEl.style.display = 'none';
     } else {
       this.overlayWrapEl.style.display = 'flex';
-      this.panelTitleEl.textContent = t(`sections.${section}`);
+      this.panelTitleEl.textContent = t(`sections.${resolvedSection}`);
       this.panelBodyEl.innerHTML = '';
-      this.panels[section].mount(this.panelBodyEl, gameController.state);
+      this.panels[resolvedSection].mount(this.panelBodyEl, gameController.state);
     }
 
     const state = gameController.state;
@@ -203,6 +222,41 @@ export class UIManager {
     this.workspaceEl.appendChild(this.tutorial.getElement());
     this.workspaceEl.appendChild(this.quickInv.getElement());
 
+    this.previewBannerEl = document.createElement('div');
+    this.previewBannerEl.className = 'property-preview-banner';
+    this.previewBannerEl.style.display = 'none';
+    this.previewBannerEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-preview-action]');
+      if (!btn) return;
+      const action = btn.dataset.previewAction;
+      const state = gameController.state;
+      if (action === 'toggle-view') {
+        state.viewMode = state.viewMode === 'yard' ? 'interior' : 'yard';
+        eventBus.emit('viewMode:changed', state.viewMode);
+        this.renderPreviewBanner();
+      } else if (action === 'exit') {
+        this.previewPropertyDefId = null;
+        this.renderPreviewBanner();
+        eventBus.emit('property:preview-stop');
+        this.setActiveSection('property');
+      } else if (action === 'buy' && this.previewPropertyDefId) {
+        const defId = this.previewPropertyDefId;
+        const res = buyProperty(state, defId);
+        if (res.ok) {
+          this.previewPropertyDefId = null;
+          this.renderPreviewBanner();
+          eventBus.emit('property:preview-stop');
+          eventBus.emit('state:changed', state);
+        } else {
+          eventBus.emit('sound:play', { key: 'error' });
+          pushNotification(state, 'Purchase Failed', res.error ?? 'Cannot buy property.', 'danger', {
+            titleKey: 'notif.purchaseFailedTitle',
+          });
+        }
+      }
+    });
+    this.workspaceEl.appendChild(this.previewBannerEl);
+
     this.navBar.onSelect = (section) => this.setActiveSection(section);
     this.workspaceEl.appendChild(this.navBar.getElement());
 
@@ -216,7 +270,7 @@ export class UIManager {
             <span class="led-dot led-cyan"></span>
             <span id="ui-panel-title"></span>
           </div>
-          <button class="panel-close-btn" id="ui-panel-close" title="Close">X</button>
+          <button class="panel-close-btn" id="ui-panel-close" title="${escapeHtml(t('common.close'))}">X</button>
         </div>
         <div class="panel-body" id="ui-panel-body"></div>
       </div>
@@ -224,6 +278,36 @@ export class UIManager {
 
     this.panelTitleEl = this.overlayWrapEl.querySelector('#ui-panel-title');
     this.panelBodyEl = this.overlayWrapEl.querySelector('#ui-panel-body');
+
+    // Global dropdown / input interaction lock so tick renders NEVER close an open <select>
+    const lockControlIfInteractive = (ev: Event) => {
+      const el = ev.target as HTMLElement | null;
+      if (!el) return;
+      if (
+        el.tagName === 'SELECT' ||
+        el.tagName === 'OPTION' ||
+        el.tagName === 'TEXTAREA' ||
+        (el.tagName === 'INPUT' &&
+          ['text', 'number', 'range', 'search'].includes((el as HTMLInputElement).type))
+      ) {
+        this.selectLockUntilMs = performance.now() + 8000;
+      }
+    };
+    const releaseControlLock = (ev: Event) => {
+      const el = ev.target as HTMLElement | null;
+      if (el && el.tagName === 'SELECT') {
+        this.selectLockUntilMs = 0;
+        if (ev.type === 'change') {
+          (el as HTMLSelectElement).blur();
+        }
+      } else if (ev.type === 'blur' || (ev as KeyboardEvent).key === 'Escape') {
+        this.selectLockUntilMs = 0;
+      }
+    };
+    document.addEventListener('pointerdown', lockControlIfInteractive, true);
+    document.addEventListener('focusin', lockControlIfInteractive, true);
+    document.addEventListener('change', releaseControlLock, true);
+    document.addEventListener('keydown', releaseControlLock, true);
 
     this.overlayWrapEl.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
@@ -277,7 +361,37 @@ export class UIManager {
     });
 
     eventBus.on('property:changed', () => {
+      this.previewPropertyDefId = null;
+      this.renderPreviewBanner();
       this.renderAll();
+    });
+
+    eventBus.on('property:preview-start', ({ propertyDefId }) => {
+      this.previewPropertyDefId = propertyDefId as PropertyTierId;
+      if (this.activeSection !== 'room') {
+        this.panels[this.activeSection].unmount();
+        this.activeSection = 'room';
+        if (this.overlayWrapEl) this.overlayWrapEl.style.display = 'none';
+      }
+      this.renderPreviewBanner();
+      this.renderAll();
+    });
+
+    eventBus.on('property:preview-stop', () => {
+      this.previewPropertyDefId = null;
+      this.renderPreviewBanner();
+      this.renderAll();
+    });
+
+    eventBus.on('ui:open-section', ({ section, subTab }) => {
+      if (this.activeSection === section) {
+        if (section === 'staff' && subTab === 'payroll') {
+          this.staffPanel.setTab('payroll');
+          this.staffPanel.render(gameController.state);
+        }
+        return;
+      }
+      this.setActiveSection(section, subTab);
     });
 
     eventBus.on('notification:added', (notification) => {
@@ -305,6 +419,60 @@ export class UIManager {
     }
   }
 
+  private isInteractingWithFormControl(root: HTMLElement | null): boolean {
+    if (!root) return false;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && root.contains(active)) {
+      if (active.tagName === 'SELECT' || active.tagName === 'TEXTAREA') {
+        return true;
+      }
+      if (active.tagName === 'INPUT') {
+        const type = (active as HTMLInputElement).type;
+        if (type === 'text' || type === 'number' || type === 'range' || type === 'search') {
+          return true;
+        }
+      }
+    }
+    return performance.now() < this.selectLockUntilMs;
+  }
+
+  private renderPreviewBanner(): void {
+    if (!this.previewBannerEl) return;
+    if (!this.previewPropertyDefId) {
+      this.previewBannerEl.style.display = 'none';
+      return;
+    }
+    const def = PROPERTY_MAP[this.previewPropertyDefId];
+    if (!def) {
+      this.previewBannerEl.style.display = 'none';
+      return;
+    }
+    const state = gameController.state;
+    recomputePlayerLevel(state);
+    const owned = state.properties.some((p) => p.definitionId === def.id);
+    const levelOk = (state.playerLevel ?? 1) >= def.requiredLevel;
+    const canAfford = state.cash >= def.price;
+    const pName = tItem('properties', def.id, 'name', def.name);
+    const nextViewLabel = state.viewMode === 'yard' ? t('camera.viewInterior') : t('camera.viewYard');
+
+    this.previewBannerEl.style.display = 'flex';
+    this.previewBannerEl.innerHTML = `
+      <span class="badge badge-amber">${t('property.previewMode')}</span>
+      <strong style="font-size:13px;">${escapeHtml(pName)}</strong>
+      <div class="card-btn-row">
+        <button class="btn btn-sm btn-primary" data-preview-action="toggle-view">${nextViewLabel}</button>
+        ${
+          !owned
+            ? `<button class="btn btn-sm btn-success" data-preview-action="buy" ${levelOk && canAfford ? '' : 'disabled'}>
+                ${!levelOk ? t('common.levelReq', { level: def.requiredLevel }) : canAfford ? `${t('property.buyProperty')} (${formatUsd(def.price, 0)})` : t('common.needCash')}
+              </button>`
+            : ''
+        }
+        <button class="btn btn-sm btn-danger" data-preview-action="exit">${t('property.exitPreview')}</button>
+      </div>
+    `;
+  }
+
   private renderAll(): void {
     if (this.inMainMenu) {
       this.renderMainMenu();
@@ -315,13 +483,16 @@ export class UIManager {
     this.hud.render(state);
     this.navBar.render(state, this.activeSection);
     this.cameraControls.render(state, isRoom);
-    this.quickInv.render(state, isRoom);
+    this.quickInv.render(state, isRoom && !this.previewPropertyDefId);
     this.tutorial.render(state);
+    if (this.previewPropertyDefId) {
+      this.renderPreviewBanner();
+    }
 
-    if (this.activeSection !== 'room') {
+    if (this.activeSection !== 'room' && !this.isInteractingWithFormControl(this.panelBodyEl)) {
       this.panels[this.activeSection].render(state);
     }
-    if (this.rackModal.isOpen()) {
+    if (this.rackModal.isOpen() && !this.isInteractingWithFormControl(document.body)) {
       this.rackModal.render(state);
     }
   }
@@ -332,26 +503,43 @@ export class UIManager {
     const lang = getLanguage();
 
     this.mainMenuEl.innerHTML = `
-      <div class="main-menu-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px;">
-          <span class="badge badge-cyan">v2.0 EXPANSION</span>
-          <div style="display:flex; gap:4px;">
-            <button class="btn btn-sm ${lang === 'en' ? 'btn-primary' : ''}" data-menu-lang="en">EN</button>
-            <button class="btn btn-sm ${lang === 'fa' ? 'btn-primary' : ''}" data-menu-lang="fa">فارسی</button>
+      <div class="main-menu-layout">
+        <div class="main-menu-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px;">
+            <span class="badge badge-cyan">${t('menu.versionBadge')}</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-sm ${lang === 'en' ? 'btn-primary' : ''}" data-menu-lang="en">EN</button>
+              <button class="btn btn-sm ${lang === 'fa' ? 'btn-primary' : ''}" data-menu-lang="fa">فارسی</button>
+            </div>
+          </div>
+          <div>
+            <div class="main-menu-title">${t('app.title')}</div>
+            <div class="main-menu-subtitle">${t('app.subtitle')}</div>
+          </div>
+          <p class="item-desc" style="font-size:14px;">${t('app.tagline')}</p>
+          <div class="main-menu-buttons">
+            <button class="btn btn-success" data-menu-action="continue" ${canContinue ? '' : 'disabled'}>${t('menu.continue')}</button>
+            <button class="btn btn-primary" data-menu-action="new-game">${t('menu.newGame')}</button>
+            <button class="btn" data-menu-action="load-slots">${t('menu.loadGame')}</button>
+            <button class="btn" data-menu-action="settings">${t('menu.settings')}</button>
+            <button class="btn" data-menu-action="credits">${t('menu.credits')}</button>
           </div>
         </div>
-        <div>
-          <div class="main-menu-title">${t('app.title')}</div>
-          <div class="main-menu-subtitle">${t('app.subtitle')}</div>
-        </div>
-        <p class="item-desc">${t('app.tagline')}</p>
-        <div class="main-menu-buttons">
-          <button class="btn btn-success" data-menu-action="continue" ${canContinue ? '' : 'disabled'}>${t('menu.continue')}</button>
-          <button class="btn btn-primary" data-menu-action="new-game">${t('menu.newGame')}</button>
-          <button class="btn" data-menu-action="load-slots">${t('menu.loadGame')}</button>
-          <button class="btn" data-menu-action="settings">${t('menu.settings')}</button>
-          <button class="btn" data-menu-action="credits">${t('menu.credits')}</button>
-        </div>
+
+        <aside class="whats-new-card">
+          <div class="whats-new-header">
+            <span class="whats-new-title">✨ ${t('whatsNew.title')}</span>
+            <span class="badge badge-amber">${t('whatsNew.version')}</span>
+          </div>
+          <div class="whats-new-list">
+            <div class="whats-new-item">${t('whatsNew.item1')}</div>
+            <div class="whats-new-item">${t('whatsNew.item2')}</div>
+            <div class="whats-new-item">${t('whatsNew.item3')}</div>
+            <div class="whats-new-item">${t('whatsNew.item4')}</div>
+            <div class="whats-new-item">${t('whatsNew.item5')}</div>
+            <div class="whats-new-item">${t('whatsNew.item6')}</div>
+          </div>
+        </aside>
       </div>
     `;
 
@@ -439,12 +627,12 @@ export class UIManager {
               <span class="badge ${isActive ? 'badge-cyan' : 'badge-green'}">${t('menu.level', { level: summary.playerLevel ?? 1 })}</span>
             </div>
             <div class="save-slot-meta">
-              <span>🏢 ${escapeHtml(summary.propertyName ?? 'Starter House')}</span>
-              <span>💵 ${formatUsd(summary.cash, 0)}</span>
+              <span>🏢 ${escapeHtml(tItem('properties', 'starter_house', 'name', summary.propertyName ?? 'Starter House'))}</span>
+              <span class="ltr-num">💵 ${formatUsd(summary.cash, 0)}</span>
               <span>📅 ${dateStr}</span>
-              <span>⏱ ${playtimeStr}</span>
-              <span>⚙ ${summary.machinesCount ?? 1}</span>
-              <span>👷 ${summary.employeesCount ?? 0}</span>
+              <span class="ltr-num">⏱ ${playtimeStr}</span>
+              <span class="ltr-num">⚙ ${localizeDigits(String(summary.machinesCount ?? 1), lang)}</span>
+              <span class="ltr-num">👷 ${localizeDigits(String(summary.employeesCount ?? 0), lang)}</span>
             </div>
             <div class="save-slot-actions">
               ${
@@ -565,7 +753,7 @@ export class UIManager {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
     const slotNum = slotId.replace('slot_', '');
-    const defaultName = `Career ${slotNum}`;
+    const defaultName = t('menu.defaultSlotName', { num: slotNum });
 
     backdrop.innerHTML = `
       <div class="modal-box modal-box-sm">
@@ -720,17 +908,17 @@ export class UIManager {
     backdrop.innerHTML = `
       <div class="modal-box modal-box-sm" style="border-color:var(--accent-red);">
         <div class="panel-header">
-          <div class="panel-title" style="color:var(--accent-red);">Emergency Medical Recovery</div>
+          <div class="panel-title" style="color:var(--accent-red);">${t('recovery.title')}</div>
           <button class="panel-close-btn" data-close="true">X</button>
         </div>
         <div class="panel-body">
           <p class="item-desc" style="font-size:13px; color:var(--text-main); line-height:1.5;">
-            You collapsed from starvation and exhaustion! Paramedics provided emergency care.
+            ${t('recovery.body')}
           </p>
           <div class="stat-pills">
-            <span class="stat-pill">🏥 Medical Bill: ${formatUsd(payload.cost)}</span>
-            <span class="stat-pill">🍖 Hunger +${payload.hungerRestored}%</span>
-            <span class="stat-pill">❤ Health +${payload.healthRestored}%</span>
+            <span class="stat-pill">🏥 ${t('recovery.bill')}: <span class="ltr-num">${formatUsd(payload.cost)}</span></span>
+            <span class="stat-pill">🍖 ${t('survival.hunger')} <span class="ltr-num">+${payload.hungerRestored}%</span></span>
+            <span class="stat-pill">❤ ${t('survival.health')} <span class="ltr-num">+${payload.healthRestored}%</span></span>
           </div>
           <div style="display:flex; justify-content:flex-end;">
             <button class="btn btn-primary" data-close="true">${t('common.close')}</button>

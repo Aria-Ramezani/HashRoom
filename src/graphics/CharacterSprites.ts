@@ -47,6 +47,7 @@ export const CHARACTER_SHEET_URLS: Record<CharacterSpriteVariant, string> = {
   cap_worker: capWorkerSheet,
   trader_suit: traderSuitSheet,
   manager: managerStaticUrl,
+  accountant: traderSuitSheet,
 };
 
 export const CHARACTER_PORTRAIT_URLS: Record<CharacterSpriteVariant, string> = {
@@ -54,6 +55,7 @@ export const CHARACTER_PORTRAIT_URLS: Record<CharacterSpriteVariant, string> = {
   cap_worker: capWorkerPortrait,
   trader_suit: traderSuitPortrait,
   manager: managerPortraitUrl,
+  accountant: traderSuitPortrait,
 };
 
 export function getCharacterPortraitUrl(variant: CharacterSpriteVariant): string {
@@ -73,6 +75,17 @@ export function getCharacterVisualSpec(
   animState: EmployeeAnimState,
   facing: CharacterDirection,
 ): CharacterVisualSpec {
+  if (variant === 'accountant') {
+    return {
+      textureKey: getCharacterSpriteKey('trader_suit'),
+      animKey: null,
+      anchorX: 0.5,
+      anchorY: 50 / 52,
+      scale: 1.08,
+      flipX: facing === 'left',
+    };
+  }
+
   if (variant === 'manager') {
     return {
       textureKey: SPRITECOOK_KEYS.MANAGER_STATIC,

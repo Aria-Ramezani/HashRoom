@@ -174,6 +174,34 @@ export const MACHINES: MachineDefinition[] = [
     spriteKey: 'machine_quantum',
     tier: 6,
   },
+  {
+    id: 'quantum_zero',
+    name: 'Aether ZeroCore Z0',
+    category: 'HYBRID',
+    description:
+      'Milestone zero-draw superconducting rig engineered for moguls who own 150 miners. Draws 0W power with stellar output.',
+    price: 4500,
+    hashrate: 420,
+    supportedAlgorithms: ['GPU-MemHard', 'Equihash', 'SHA-256', 'Scrypt', 'RandomX'],
+    hashrateByAlgorithm: {
+      'GPU-MemHard': 420,
+      Equihash: 400,
+      'SHA-256': 390,
+      Scrypt: 380,
+      RandomX: 360,
+    },
+    powerWatts: 0,
+    heatOutput: 18,
+    tempLimit: 85,
+    criticalTempLimit: 92,
+    efficiency: 1.45,
+    reliability: 0.94,
+    maxDurability: 100,
+    targetCoin: 'NOVA',
+    spriteKey: 'machine_quantum_zero',
+    tier: 6,
+    rewardOnly: true,
+  },
 ];
 
 export const MACHINE_MAP: Record<string, MachineDefinition> = Object.fromEntries(

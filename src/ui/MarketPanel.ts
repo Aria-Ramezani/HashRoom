@@ -208,14 +208,23 @@ export class MarketPanel {
       const quote = this.getBuyQuote(state);
       const usd = quote.usdToSpend;
       if (!Number.isFinite(usd) || usd <= 0) {
-        pushNotification(state, 'Invalid Amount', 'Enter a valid buy amount.', 'warning');
+        pushNotification(state, t('market.invalidAmountTitle'), t('market.invalidBuyMsg'), 'warning', {
+          titleKey: 'market.invalidAmountTitle',
+          messageKey: 'market.invalidBuyMsg',
+        });
         return;
       }
       const idempotencyKey = `ui_buy_${coin}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       showConfirmDialog({
-        title: `Buy ${coinDef.symbol}`,
-        message: `Spend ${formatExactUsd(usd)} (incl. ${formatUsd(quote.fee)} fee) to buy ~${formatNumber(quote.estCoins, 4)} ${coinDef.symbol} at ${formatUsd(price)}?`,
-        confirmLabel: 'Confirm Buy',
+        title: t('market.buyTitle', { symbol: coinDef.symbol }),
+        message: t('market.confirmBuyMsg', {
+          usd: formatExactUsd(usd),
+          fee: formatUsd(quote.fee),
+          coins: formatNumber(quote.estCoins, 4),
+          symbol: coinDef.symbol,
+          price: formatUsd(price),
+        }),
+        confirmLabel: t('market.confirmBuyBtn'),
         onConfirm: () => {
           if (this.tradeInFlight) return;
           this.tradeInFlight = true;
@@ -224,11 +233,26 @@ export class MarketPanel {
             const res = buyCrypto(state, coin, finalQuote.usdToSpend, idempotencyKey);
             if (res.ok) {
               this.buyUseMax = false;
-              pushNotification(state, 'Order Filled', `Bought ${coinDef.symbol} for ${formatUsd(finalQuote.usdToSpend)}.`, 'success');
+              pushNotification(
+                state,
+                t('market.orderFilledTitle'),
+                t('market.orderBoughtMsg', {
+                  symbol: coinDef.symbol,
+                  usd: formatUsd(finalQuote.usdToSpend),
+                }),
+                'success',
+                {
+                  titleKey: 'market.orderFilledTitle',
+                  messageKey: 'market.orderBoughtMsg',
+                  messageVars: { symbol: coinDef.symbol, usd: formatUsd(finalQuote.usdToSpend) },
+                },
+              );
               eventBus.emit('state:changed', state);
             } else {
               eventBus.emit('sound:play', { key: 'error' });
-              pushNotification(state, 'Buy Failed', res.error ?? 'Order failed.', 'danger');
+              pushNotification(state, t('market.buyFailedTitle'), res.error ?? t('notif.orderFailedTitle'), 'danger', {
+                titleKey: 'market.buyFailedTitle',
+              });
             }
           } finally {
             this.tradeInFlight = false;
@@ -239,14 +263,23 @@ export class MarketPanel {
       const quote = this.getSellQuote(state);
       const amount = quote.coinAmount;
       if (!Number.isFinite(amount) || amount <= 0) {
-        pushNotification(state, 'Invalid Amount', 'Enter a valid sell amount.', 'warning');
+        pushNotification(state, t('market.invalidAmountTitle'), t('market.invalidSellMsg'), 'warning', {
+          titleKey: 'market.invalidAmountTitle',
+          messageKey: 'market.invalidSellMsg',
+        });
         return;
       }
       const idempotencyKey = `ui_sell_${coin}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       showConfirmDialog({
-        title: `Sell ${coinDef.symbol}`,
-        message: `Sell ${formatNumber(amount, 4)} ${coinDef.symbol} at ${formatUsd(price)} for ~${formatUsd(quote.netUsd)} net (after ${formatUsd(quote.fee)} fee)?`,
-        confirmLabel: 'Confirm Sell',
+        title: t('market.sellTitle', { symbol: coinDef.symbol }),
+        message: t('market.confirmSellMsg', {
+          coins: formatNumber(amount, 4),
+          symbol: coinDef.symbol,
+          price: formatUsd(price),
+          net: formatUsd(quote.netUsd),
+          fee: formatUsd(quote.fee),
+        }),
+        confirmLabel: t('market.confirmSellBtn'),
         onConfirm: () => {
           if (this.tradeInFlight) return;
           this.tradeInFlight = true;
@@ -255,12 +288,32 @@ export class MarketPanel {
             const res = sellCrypto(state, coin, finalAmount, idempotencyKey);
             if (res.ok) {
               this.sellUseMax = false;
-              pushNotification(state, 'Coins Sold', `Sold ${formatNumber(finalAmount, 4)} ${coinDef.symbol} for ${formatUsd(res.netUsd ?? quote.netUsd)}.`, 'success');
+              pushNotification(
+                state,
+                t('market.coinsSoldTitle'),
+                t('market.coinsSoldMsg', {
+                  coins: formatNumber(finalAmount, 4),
+                  symbol: coinDef.symbol,
+                  net: formatUsd(res.netUsd ?? quote.netUsd),
+                }),
+                'success',
+                {
+                  titleKey: 'market.coinsSoldTitle',
+                  messageKey: 'market.coinsSoldMsg',
+                  messageVars: {
+                    coins: formatNumber(finalAmount, 4),
+                    symbol: coinDef.symbol,
+                    net: formatUsd(res.netUsd ?? quote.netUsd),
+                  },
+                },
+              );
               this.sellInputValue = '0';
               eventBus.emit('state:changed', state);
             } else {
               eventBus.emit('sound:play', { key: 'error' });
-              pushNotification(state, 'Sell Failed', res.error ?? 'Order failed.', 'danger');
+              pushNotification(state, t('market.sellFailedTitle'), res.error ?? t('notif.orderFailedTitle'), 'danger', {
+                titleKey: 'market.sellFailedTitle',
+              });
             }
           } finally {
             this.tradeInFlight = false;
@@ -296,17 +349,19 @@ export class MarketPanel {
     const eventsHtml =
       state.activeMarketEvents.length > 0
         ? state.activeMarketEvents
-            .map(
-              (ev) => `
+            .map((ev) => {
+              const evTitle = ev.titleKey ? t(ev.titleKey) : ev.title;
+              const evDesc = ev.descriptionKey ? t(ev.descriptionKey) : ev.description;
+              return `
           <div class="pixel-card" style="padding:8px 12px; border-color:var(--accent-amber); background:rgba(245,158,11,0.09); display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <div>
-              <strong style="color:var(--accent-amber); font-size:12px;">📢 ${escapeHtml(ev.title)} (${ev.coin})</strong>
-              <div class="item-desc">${escapeHtml(ev.description)}</div>
+              <strong style="color:var(--accent-amber); font-size:12px;">📢 ${escapeHtml(evTitle)} (${ev.coin})</strong>
+              <div class="item-desc">${escapeHtml(evDesc)}</div>
             </div>
-            <span class="badge badge-amber">${Math.ceil(ev.remainingMinutes / 60)}h left</span>
+            <span class="badge badge-amber ltr-num">${escapeHtml(t('market.hoursLeft', { hours: Math.ceil(ev.remainingMinutes / 60) }))}</span>
           </div>
-        `,
-            )
+        `;
+            })
             .join('')
         : '';
 
@@ -323,16 +378,16 @@ export class MarketPanel {
           <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
             <img src="${createSpriteImg(`coin_${c.id}`, c.id).match(/src="([^"]+)"/)?.[1] ?? ''}" class="pixel-img" style="width:20px; height:20px;" alt="${c.symbol}" />
             <strong style="font-size:13px; color:var(--text-main);">${c.name} (${c.symbol})</strong>
-            <span class="badge badge-purple" style="margin-left:auto;">${c.algorithm}</span>
+            <span class="badge badge-purple" style="margin-inline-start:auto;">${c.algorithm}</span>
           </div>
           <div style="display:flex; justify-content:space-between; align-items:baseline;">
-            <span class="font-retro" style="font-size:21px; color:var(--text-main);">${formatUsd(m.currentPrice)}</span>
-            <span style="font-size:12px; font-weight:700; color:${pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">
+            <span class="font-retro ltr-num" style="font-size:21px; color:var(--text-main);">${formatUsd(m.currentPrice)}</span>
+            <span class="ltr-num" style="font-size:12px; font-weight:700; color:${pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">
               ${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%
             </span>
           </div>
           <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
-            Bal: ${formatNumber(state.wallets[c.id], 4)} ${c.symbol}
+            ${escapeHtml(t('market.balLabel'))}: <span class="ltr-num">${formatNumber(state.wallets[c.id], 4)} ${c.symbol}</span>
           </div>
         </button>
       `;
@@ -356,13 +411,13 @@ export class MarketPanel {
       (tx) => `
       <tr>
         <td>${escapeHtml(tx.dateLabel)}</td>
-        <td><span class="badge ${tx.type === 'BUY' ? 'badge-cyan' : 'badge-green'}">${tx.type}</span></td>
+        <td><span class="badge ${tx.type === 'BUY' ? 'badge-cyan' : 'badge-green'}">${escapeHtml(t(`market.type_${tx.type}`))}</span></td>
         <td>${CRYPTO_MAP[tx.coin]?.symbol ?? tx.coin}</td>
-        <td>${formatNumber(tx.amount, 4)}</td>
-        <td>${formatUsd(tx.pricePerCoin)}</td>
-        <td>${formatUsd(tx.fee)}</td>
-        <td>${tx.slippagePct !== undefined ? `${tx.slippagePct.toFixed(2)}%` : '—'}</td>
-        <td>${formatUsd(tx.totalCash)}</td>
+        <td class="ltr-num">${formatNumber(tx.amount, 4)}</td>
+        <td class="ltr-num">${formatUsd(tx.pricePerCoin)}</td>
+        <td class="ltr-num">${formatUsd(tx.fee)}</td>
+        <td class="ltr-num">${tx.slippagePct !== undefined ? `${formatNumber(tx.slippagePct, 2)}%` : '—'}</td>
+        <td class="ltr-num">${formatUsd(tx.totalCash)}</td>
       </tr>
     `,
     );
@@ -373,9 +428,9 @@ export class MarketPanel {
 
       <div class="pixel-card" style="padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
-          <div>
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
             <strong style="font-size:14px;">${coinDef.name} (${coinDef.symbol}) • ${coinDef.algorithm}</strong>
-            <span style="margin-left:10px; font-family:var(--font-retro); font-size:20px; color:${changeClass};">
+            <span class="ltr-num" style="font-family:var(--font-retro); font-size:20px; color:${changeClass};">
               ${formatUsd(market.currentPrice)} (${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%)
             </span>
           </div>
@@ -383,7 +438,7 @@ export class MarketPanel {
             ${(['24H', '7D', '30D'] as ChartRange[])
               .map(
                 (r) =>
-                  `<button class="tab-btn ${this.chartRange === r ? 'active' : ''}" data-range="${r}">${r}</button>`,
+                  `<button class="tab-btn ${this.chartRange === r ? 'active' : ''}" data-range="${r}">${escapeHtml(t(`market.range.${r}`))}</button>`,
               )
               .join('')}
           </div>
@@ -392,13 +447,13 @@ export class MarketPanel {
           <canvas id="market-price-chart" class="market-chart-canvas"></canvas>
         </div>
         <div class="stat-pills" style="margin-top:8px;">
-          <span class="stat-pill">MCap: ${formatUsd(mktCap, 0)}</span>
-          <span class="stat-pill">24h Vol: ${formatUsd(vol24h, 0)}</span>
-          <span class="stat-pill">Supply: ${formatNumber(circSupply / 1e6, 2)}M / ${formatNumber(coinDef.maxSupply / 1e6, 1)}M</span>
-          <span class="stat-pill">Diff: ${(coinDef.difficulty * market.difficultyMultiplier).toFixed(2)}x</span>
-          <span class="stat-pill">Sentiment: ${sentimentLabel}</span>
-          <span class="stat-pill">Unrlzd PnL: <span style="color:${unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">${unrealizedPnl >= 0 ? '+' : ''}${formatUsd(unrealizedPnl)}</span></span>
-          <span class="stat-pill">Rlzd PnL: <span style="color:${realizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">${realizedPnl >= 0 ? '+' : ''}${formatUsd(realizedPnl)}</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.mcap'))}: <span class="ltr-num">${formatUsd(mktCap, 0)}</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.vol24h'))}: <span class="ltr-num">${formatUsd(vol24h, 0)}</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.supply'))}: <span class="ltr-num">${formatNumber(circSupply / 1e6, 2)}M / ${formatNumber(coinDef.maxSupply / 1e6, 1)}M</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.diff'))}: <span class="ltr-num">${(coinDef.difficulty * market.difficultyMultiplier).toFixed(2)}x</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.sentiment'))}: ${escapeHtml(sentimentLabel)}</span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.unrlzdPnl'))}: <span class="ltr-num" style="color:${unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">${unrealizedPnl >= 0 ? '+' : ''}${formatUsd(unrealizedPnl)}</span></span>
+          <span class="stat-pill">${escapeHtml(t('market.stat.rlzdPnl'))}: <span class="ltr-num" style="color:${realizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">${realizedPnl >= 0 ? '+' : ''}${formatUsd(realizedPnl)}</span></span>
         </div>
       </div>
 
@@ -447,19 +502,19 @@ export class MarketPanel {
       <div class="pixel-card" style="padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
           <strong>${t('market.portfolioSummary')}</strong>
-          <span class="font-retro" style="font-size:20px; color:var(--accent-amber);">${t('market.totalValue')}: ${formatUsd(portfolioUsd)}</span>
+          <span class="font-retro ltr-num" style="font-size:20px; color:var(--accent-amber);">${t('market.totalValue')}: ${formatUsd(portfolioUsd)}</span>
         </div>
         <div class="grid-summary">
           ${CRYPTOCURRENCIES.map((c) => {
             const bal = state.wallets[c.id];
             const val = bal * state.market[c.id].currentPrice;
             const cPos = state.portfolio?.[c.id];
-            const cAvg = cPos?.avgEntryPrice ? `Avg ${formatUsd(cPos.avgEntryPrice)}` : '';
+            const cAvg = cPos?.avgEntryPrice ? `${t('market.stat.avg')} ${formatUsd(cPos.avgEntryPrice)}` : '';
             return `
               <div class="summary-card">
                 <div class="summary-label">${c.name} (${c.symbol})</div>
-                <div class="summary-value" style="font-size:18px;">${formatNumber(bal, 4)}</div>
-                <div class="item-desc">${formatUsd(val)} ${cAvg ? `• ${cAvg}` : ''}</div>
+                <div class="summary-value ltr-num" style="font-size:18px;">${formatNumber(bal, 4)}</div>
+                <div class="item-desc ltr-num">${formatUsd(val)} ${cAvg ? `• ${cAvg}` : ''}</div>
               </div>
             `;
           }).join('')}
@@ -474,7 +529,16 @@ export class MarketPanel {
             : `<div class="table-scroll">
                 <table class="pixel-table">
                   <thead>
-                    <tr><th>Date</th><th>Type</th><th>Coin</th><th>Amount</th><th>Price</th><th>Fee</th><th>Slip</th><th>Total USD</th></tr>
+                    <tr>
+                      <th>${escapeHtml(t('market.txCol.date'))}</th>
+                      <th>${escapeHtml(t('market.txCol.type'))}</th>
+                      <th>${escapeHtml(t('market.txCol.coin'))}</th>
+                      <th>${escapeHtml(t('market.txCol.amount'))}</th>
+                      <th>${escapeHtml(t('market.txCol.price'))}</th>
+                      <th>${escapeHtml(t('market.txCol.fee'))}</th>
+                      <th>${escapeHtml(t('market.txCol.slip'))}</th>
+                      <th>${escapeHtml(t('market.txCol.totalUsd'))}</th>
+                    </tr>
                   </thead>
                   <tbody>${txRows.join('')}</tbody>
                 </table>
@@ -510,8 +574,8 @@ export class MarketPanel {
 
     if (slice.length < 2) {
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '12px Inter, sans-serif';
-      ctx.fillText('Collecting market history...', 16, height / 2);
+      ctx.font = '12px Inter, Vazirmatn, sans-serif';
+      ctx.fillText(t('market.collectingHistory'), 16, height / 2);
       return;
     }
 

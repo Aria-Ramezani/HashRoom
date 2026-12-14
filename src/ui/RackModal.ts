@@ -21,6 +21,7 @@ import {
   createSpriteImg,
   escapeHtml,
   formatHashrate,
+  formatNumber,
   formatUsd,
   formatWatts,
 } from './utils';
@@ -29,6 +30,7 @@ export class RackModal {
   private backdrop: HTMLElement | null = null;
   private selection: { floorId: string; rackInstanceId: string } | null = null;
   private stateRef: GameState | null = null;
+  private selectedInstallBySlot: Record<number, string> = {};
 
   public isOpen(): boolean {
     return this.selection !== null;
@@ -66,12 +68,24 @@ export class RackModal {
       eventBus.emit('sound:play', { key: 'modal_close' });
     }
     this.selection = null;
+    this.selectedInstallBySlot = {};
   }
 
   private handleChange = (e: Event): void => {
     const state = this.stateRef;
     if (!state) return;
-    const select = (e.target as HTMLElement).closest<HTMLSelectElement>('[data-coin-select]');
+    const target = e.target as HTMLElement;
+
+    const installSelect = target.closest<HTMLSelectElement>('[data-rack-install-slot]');
+    if (installSelect) {
+      const slotIdx = Number(installSelect.dataset.rackInstallSlot);
+      if (!Number.isNaN(slotIdx)) {
+        this.selectedInstallBySlot[slotIdx] = installSelect.value;
+      }
+      return;
+    }
+
+    const select = target.closest<HTMLSelectElement>('[data-coin-select]');
     if (!select) return;
     const machineId = select.dataset.coinSelect!;
     setMachineCoin(state, machineId, select.value as CryptoId);
@@ -98,7 +112,7 @@ export class RackModal {
       const selectEl = this.backdrop?.querySelector<HTMLSelectElement>(
         `#rack-install-select-${slotIndex}`,
       );
-      const machineId = selectEl?.value;
+      const machineId = selectEl?.value ?? this.selectedInstallBySlot[slotIndex];
       if (!machineId) return;
       const res = installMachineInRack(
         state,
@@ -107,16 +121,30 @@ export class RackModal {
         slotIndex,
         machineId,
       );
-      if (!res.ok) {
+      if (res.ok) {
+        delete this.selectedInstallBySlot[slotIndex];
+      } else {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, 'Install Failed', res.error ?? 'Cannot install.', 'danger');
+        pushNotification(
+          state,
+          t('rackModal.installFailedTitle'),
+          res.error ?? t('inventory.actionFailed'),
+          'danger',
+          { titleKey: 'rackModal.installFailedTitle' },
+        );
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'remove-machine') {
       const slotIndex = Number(btn.dataset.slotIndex);
       const res = removeMachineFromRack(state, sel.floorId, sel.rackInstanceId, slotIndex);
       if (!res.ok) {
-        pushNotification(state, 'Remove Failed', res.error ?? 'Cannot remove.', 'danger');
+        pushNotification(
+          state,
+          t('rackModal.removeFailedTitle'),
+          res.error ?? t('inventory.actionFailed'),
+          'danger',
+          { titleKey: 'rackModal.removeFailedTitle' },
+        );
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'toggle-machine') {
@@ -129,18 +157,35 @@ export class RackModal {
       if (res.ok) {
         pushNotification(
           state,
-          'Repaired',
-          `Machine repaired for ${formatUsd(res.cost ?? 0, 0)}.`,
+          t('notif.machineRepairedTitle'),
+          t('mining.repairedMsg', { cost: formatUsd(res.cost ?? 0, 0) }),
           'success',
+          {
+            titleKey: 'notif.machineRepairedTitle',
+            messageKey: 'mining.repairedMsg',
+            messageVars: { cost: formatUsd(res.cost ?? 0, 0) },
+          },
         );
       } else {
-        pushNotification(state, 'Repair Failed', res.error ?? 'Cannot repair.', 'danger');
+        pushNotification(
+          state,
+          t('notif.repairFailedTitle'),
+          res.error ?? t('inventory.actionFailed'),
+          'danger',
+          { titleKey: 'notif.repairFailedTitle' },
+        );
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'return-rack') {
       const res = removePlacedToInventory(state, sel.floorId, sel.rackInstanceId);
       if (res.ok) {
-        pushNotification(state, 'Rack Stored', 'Rack returned to inventory.', 'info');
+        pushNotification(
+          state,
+          t('rackModal.rackStoredTitle'),
+          t('rackModal.rackStoredMsg'),
+          'info',
+          { titleKey: 'rackModal.rackStoredTitle', messageKey: 'rackModal.rackStoredMsg' },
+        );
         this.close();
         eventBus.emit('state:changed', state);
       }
@@ -182,27 +227,30 @@ export class RackModal {
     const slotsHtml = rack.slots
       .map((machineId, idx) => {
         if (!machineId) {
+          const savedId = this.selectedInstallBySlot[idx];
           const optionsHtml = uninstalled
             .map((m) => {
               const mDef = MACHINE_MAP[m.definitionId];
-              return `<option value="${m.instanceId}">${escapeHtml(mDef?.name ?? m.definitionId)} (${Math.round(m.durability)}%)</option>`;
+              const mName = mDef ? tItem('machines', mDef.id, 'name', mDef.name) : m.definitionId;
+              const selectedAttr = savedId === m.instanceId ? 'selected' : '';
+              return `<option value="${m.instanceId}" ${selectedAttr}>${escapeHtml(mName)} (${formatNumber(Math.round(m.durability), 0)}%)</option>`;
             })
             .join('');
 
           return `
             <div class="pixel-card item-card" style="border-style:dashed;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span class="item-title" style="color:var(--text-muted);">${t('rackModal.emptySlot', { num: idx + 1 })}</span>
-                <span class="badge badge-cyan">${t('rackModal.available')}</span>
+                <span class="item-title" style="color:var(--text-muted);">${escapeHtml(t('rackModal.emptySlot', { num: idx + 1 }))}</span>
+                <span class="badge badge-cyan">${escapeHtml(t('rackModal.available'))}</span>
               </div>
               ${
                 uninstalled.length === 0
-                  ? `<p class="item-desc">${t('rackModal.noUninstalled')}</p>`
-                  : `<div style="display:flex; gap:8px; align-items:center;">
-                      <select id="rack-install-select-${idx}" class="pixel-select" style="flex:1;">
+                  ? `<p class="item-desc">${escapeHtml(t('rackModal.noUninstalled'))}</p>`
+                  : `<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                      <select id="rack-install-select-${idx}" data-rack-install-slot="${idx}" class="pixel-select" style="flex:1; min-width:160px;">
                         ${optionsHtml}
                       </select>
-                      <button class="btn btn-primary btn-sm" data-rack-action="install" data-slot-index="${idx}">${t('rackModal.install')}</button>
+                      <button class="btn btn-primary btn-sm" data-rack-action="install" data-slot-index="${idx}">${escapeHtml(t('rackModal.install'))}</button>
                     </div>`
               }
             </div>
@@ -212,7 +260,7 @@ export class RackModal {
         const machine = state.machinesById[machineId];
         const mDef = machine ? MACHINE_MAP[machine.definitionId] : undefined;
         if (!machine || !mDef) {
-          return `<div class="pixel-card item-card">${t('rackModal.missing')}</div>`;
+          return `<div class="pixel-card item-card">${escapeHtml(t('rackModal.missing'))}</div>`;
         }
 
         const durPct = Math.max(0, Math.min(100, Math.round(machine.durability)));
@@ -222,18 +270,18 @@ export class RackModal {
             <div class="item-card-top">
               <div class="sprite-frame">${createSpriteImg(mDef.spriteKey, mLabel)}</div>
               <div style="flex:1;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                   <span class="item-title">${escapeHtml(t('rackModal.slotLabel', { num: idx + 1, name: mLabel }))}</span>
-                  <span class="badge ${machine.enabled ? 'badge-green' : 'badge-red'}">${machine.enabled ? t('common.enabled') : t('common.disabled')}</span>
+                  <span class="badge ${machine.enabled ? 'badge-green' : 'badge-red'}">${escapeHtml(machine.enabled ? t('common.enabled') : t('common.disabled'))}</span>
                 </div>
                 <div class="stat-pills" style="margin-top:4px;">
-                  <span class="stat-pill">⚡ ${formatHashrate(mDef.hashrate)}</span>
-                  <span class="stat-pill">🔌 ${formatWatts(mDef.powerWatts)}</span>
-                  <span class="stat-pill">❤ ${durPct}%</span>
+                  <span class="stat-pill ltr-num">⚡ ${formatHashrate(mDef.hashrate)}</span>
+                  <span class="stat-pill ltr-num">🔌 ${formatWatts(mDef.powerWatts)}</span>
+                  <span class="stat-pill ltr-num">❤ ${formatNumber(durPct, 0)}%</span>
                 </div>
               </div>
             </div>
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div class="item-card-footer">
               <select class="pixel-select" data-coin-select="${machine.instanceId}" style="padding:4px 8px; font-size:12px;">
                 ${CRYPTO_IDS.map((c) => {
                   const crypto = CRYPTO_MAP[c];
@@ -242,19 +290,19 @@ export class RackModal {
                   return `<option value="${c}" ${machine.targetCoin === c ? 'selected' : ''} ${supported ? '' : 'disabled'}>${crypto.symbol} (${crypto.algorithm}${supported ? ` • ${hr}` : ' • N/A'})</option>`;
                 }).join('')}
               </select>
-              <div style="display:flex; gap:6px;">
+              <div class="card-btn-row">
                 <button class="btn btn-sm ${machine.enabled ? 'btn-amber' : 'btn-success'}"
                   data-rack-action="toggle-machine" data-machine-id="${machine.instanceId}">
-                  ${machine.enabled ? t('common.disabled') : t('common.enabled')}
+                  ${escapeHtml(machine.enabled ? t('mining.turnOff') : t('mining.turnOn'))}
                 </button>
                 <button class="btn btn-sm btn-primary"
                   data-rack-action="repair-machine" data-machine-id="${machine.instanceId}"
                   ${machine.durability < mDef.maxDurability - 0.1 ? '' : 'disabled'}>
-                  ${t('rackModal.repair')}
+                  ${escapeHtml(t('rackModal.repair'))}
                 </button>
                 <button class="btn btn-sm btn-danger"
                   data-rack-action="remove-machine" data-slot-index="${idx}">
-                  ${t('rackModal.remove')}
+                  ${escapeHtml(t('rackModal.remove'))}
                 </button>
               </div>
             </div>
@@ -263,7 +311,8 @@ export class RackModal {
       })
       .join('');
 
-    const rName = tItem('racks', rack.definitionId, 'name', rackDef?.name ?? 'Mining Rack');
+    const rName = tItem('racks', rack.definitionId, 'name', rackDef?.name ?? t('inventory.tabs.racks'));
+    const floorDisplayName = tItem('floors', floor.definitionId, 'name', floor.name);
     this.backdrop.innerHTML = `
       <div class="modal-box">
         <div class="panel-header">
@@ -274,10 +323,10 @@ export class RackModal {
         </div>
         <div class="panel-body">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="item-desc">${escapeHtml(t('rackModal.gridPos', { x: rack.gridX, y: rack.gridY, floor: floor.name }))}</span>
-            <div style="display:flex; gap:8px;">
-              <button class="btn btn-sm btn-amber" data-rack-action="move-rack">${t('rackModal.moveRack')}</button>
-              <button class="btn btn-sm btn-danger" data-rack-action="return-rack">${t('rackModal.returnRack')}</button>
+            <span class="item-desc">${escapeHtml(t('rackModal.gridPos', { x: rack.gridX, y: rack.gridY, floor: floorDisplayName }))}</span>
+            <div class="card-btn-row">
+              <button class="btn btn-sm btn-amber" data-rack-action="move-rack">${escapeHtml(t('rackModal.moveRack'))}</button>
+              <button class="btn btn-sm btn-danger" data-rack-action="return-rack">${escapeHtml(t('rackModal.returnRack'))}</button>
             </div>
           </div>
           <div style="display:flex; flex-direction:column; gap:10px;">

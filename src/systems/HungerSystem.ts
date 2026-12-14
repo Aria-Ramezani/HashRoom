@@ -3,6 +3,7 @@ import { FOOD_MAP } from '../data/foods';
 import { eventBus } from '../game/EventBus';
 import type { GameState } from '../types/game';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense } from './StatsHelper';
 
 /**
  * Advances hunger decay, starvation health loss, well-fed health regeneration,
@@ -25,6 +26,10 @@ export function tickHunger(state: GameState, hoursElapsed: number): void {
       'Low Hunger',
       'You are getting hungry! Eat food from your inventory to avoid health loss.',
       'warning',
+      {
+        titleKey: 'notif.lowHungerTitle',
+        messageKey: 'notif.lowHungerMsg',
+      },
     );
   }
 
@@ -48,6 +53,7 @@ export function tickHunger(state: GameState, hoursElapsed: number): void {
       0,
       state.cash - SURVIVAL_CONFIG.emergencyRecoveryCost,
     );
+    recordExpense(state, 'foodAndMedical', cost);
     state.hunger = SURVIVAL_CONFIG.emergencyHungerRestore;
     state.health = SURVIVAL_CONFIG.emergencyHealthRestore;
 
@@ -56,6 +62,11 @@ export function tickHunger(state: GameState, hoursElapsed: number): void {
       'Emergency Recovery',
       `You collapsed from exhaustion! Emergency medical fee: $${cost.toFixed(0)}.`,
       'danger',
+      {
+        titleKey: 'notif.emergencyRecoveryTitle',
+        messageKey: 'notif.emergencyRecoveryMsg',
+        messageVars: { cost: cost.toFixed(0) },
+      },
     );
 
     eventBus.emit('gameover:recovery', {
