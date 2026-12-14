@@ -53,13 +53,6 @@ const NAV_ITEMS: NavItem[] = [
       '<svg class="nav-icon" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2h12v9H2V2zm2 2v5h8V4H4zm1 8h6v2H5v-2z"/></svg>',
   },
   {
-    id: 'payroll',
-    labelKey: 'nav.payroll',
-    tooltipKey: 'sections.payroll',
-    iconSvg:
-      '<svg class="nav-icon" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v10H2V3zm2 2v6h8V5H4zm3 1h2v4H7V6z"/></svg>',
-  },
-  {
     id: 'electricity',
     labelKey: 'nav.electricity',
     tooltipKey: 'sections.electricity',
@@ -156,7 +149,7 @@ export class NavBar {
         badgeHtml = `<span class="nav-badge">${localizeDigits(String(invCount), lang)}</span>`;
       } else if (item.id === 'traders' && pendingApprovals > 0) {
         badgeHtml = `<span class="nav-badge">${localizeDigits(String(pendingApprovals), lang)}</span>`;
-      } else if (item.id === 'payroll' && unpaidWages) {
+      } else if (item.id === 'staff' && unpaidWages) {
         badgeHtml = `<span class="nav-badge nav-badge-danger">!</span>`;
       } else if (item.id === 'survival' && state.hunger <= 25) {
         badgeHtml = `<span class="nav-badge nav-badge-danger">!</span>`;

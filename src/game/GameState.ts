@@ -12,15 +12,18 @@ import { PROPERTY_MAP } from '../data/properties';
 import type {
   CryptoId,
   CryptoMarketState,
+  ExpensesByCategory,
   FloorInstance,
   GameState,
   MachineInstance,
   MarketPricePoint,
   ParkingSlotState,
+  PlayerAvatarId,
   PortfolioPosition,
   PropertyDefinition,
   PropertyInstance,
   PropertyTierId,
+  RevenueBySource,
   YardState,
 } from '../types/game';
 
@@ -54,13 +57,47 @@ function createZeroCoinMap(): Record<CryptoId, number> {
 
 function createInitialPortfolio(): Record<CryptoId, PortfolioPosition> {
   return {
-    PIXEL: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0 },
-    BYTE: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0 },
-    NOVA: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0 },
-    FLUX: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0 },
-    LUMA: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0 },
+    PIXEL: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0, boughtAmount: 0 },
+    BYTE: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0, boughtAmount: 0 },
+    NOVA: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0, boughtAmount: 0 },
+    FLUX: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0, boughtAmount: 0 },
+    LUMA: { costBasisUsd: 0, avgEntryPrice: 0, realizedPnlUsd: 0, boughtAmount: 0 },
   };
 }
+
+export function createZeroRevenueBySource(): RevenueBySource {
+  return {
+    mining: 0,
+    manualTrading: 0,
+    traders: 0,
+    assetSales: 0,
+    achievements: 0,
+    casino: 0,
+  };
+}
+
+export function createZeroExpensesByCategory(): ExpensesByCategory {
+  return {
+    hardware: 0,
+    electricity: 0,
+    payroll: 0,
+    commissions: 0,
+    repairs: 0,
+    properties: 0,
+    vehicles: 0,
+    foodAndMedical: 0,
+    other: 0,
+  };
+}
+
+export const VALID_AVATAR_IDS: PlayerAvatarId[] = [
+  'avatar_male_1',
+  'avatar_male_2',
+  'avatar_male_3',
+  'avatar_female_1',
+  'avatar_female_2',
+  'avatar_female_3',
+];
 
 /**
  * Creates a YardState tailored to a PropertyDefinition, including parking bays,
@@ -260,6 +297,10 @@ export function createInitialGameState(): GameState {
   return {
     version: GAME_VERSION,
     language: 'en',
+    profile: {
+      name: 'Commander',
+      avatarId: 'avatar_male_1',
+    },
     playerLevel: 1,
     cash: STARTING_STATE.cash,
     hunger: STARTING_STATE.hunger,
@@ -345,6 +386,7 @@ export function createInitialGameState(): GameState {
       totalCoinsSold: createZeroCoinMap(),
       totalTrades: 0,
       totalMoneyEarned: 0,
+      totalMoneySpent: 0,
       totalElectricityPaid: 0,
       totalRealSecondsPlayed: 0,
       totalMachinesPurchased: 1,
@@ -354,6 +396,8 @@ export function createInitialGameState(): GameState {
       totalCommissionsPaid: 0,
       totalEquipmentSoldValue: 0,
       totalRepairsCompleted: 0,
+      revenueBySource: createZeroRevenueBySource(),
+      expensesByCategory: createZeroExpensesByCategory(),
     },
     audio: {
       musicVolume: 0.45,
@@ -554,6 +598,9 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
           realizedPnlUsd: isFiniteNumber(source.realizedPnlUsd)
             ? source.realizedPnlUsd
             : 0,
+          boughtAmount: isFiniteNumber(source.boughtAmount)
+            ? Math.max(0, source.boughtAmount)
+            : 0,
         };
       }
     }
@@ -668,11 +715,25 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
     ? rawElec.utilityCapacityWatts
     : activeProp.utilityCapacityWatts;
 
+  const rawProfile = isRecord(raw.profile) ? raw.profile : {};
+  const rawAvatar =
+    typeof rawProfile.avatarId === 'string' &&
+    (VALID_AVATAR_IDS as string[]).includes(rawProfile.avatarId)
+      ? (rawProfile.avatarId as PlayerAvatarId)
+      : 'avatar_male_1';
+
   return {
     ...base,
     ...state,
     version: GAME_VERSION,
     language: raw.language === 'fa' ? 'fa' : 'en',
+    profile: {
+      name:
+        typeof rawProfile.name === 'string' && rawProfile.name.trim().length > 0
+          ? rawProfile.name.trim().slice(0, 24)
+          : base.profile.name,
+      avatarId: rawAvatar,
+    },
     playerLevel: isFiniteNumber(raw.playerLevel) ? Math.max(1, raw.playerLevel) : 1,
     cash: Math.max(0, state.cash),
     viewMode: raw.viewMode === 'yard' ? 'yard' : 'interior',
@@ -764,6 +825,21 @@ export function validateAndMigrateState(raw: unknown): GameState | null {
         rawStats.totalCoinsSold,
         base.stats.totalCoinsSold,
       ),
+      totalMoneySpent: isFiniteNumber(rawStats.totalMoneySpent)
+        ? Math.max(0, rawStats.totalMoneySpent)
+        : 0,
+      revenueBySource: {
+        ...createZeroRevenueBySource(),
+        ...(isRecord(rawStats.revenueBySource)
+          ? (rawStats.revenueBySource as Partial<RevenueBySource>)
+          : {}),
+      },
+      expensesByCategory: {
+        ...createZeroExpensesByCategory(),
+        ...(isRecord(rawStats.expensesByCategory)
+          ? (rawStats.expensesByCategory as Partial<ExpensesByCategory>)
+          : {}),
+      },
     },
     audio: {
       ...base.audio,

@@ -1110,6 +1110,33 @@ function genIsoMachineQuantum(): { canvas: HTMLCanvasElement; ax: number; ay: nu
   return { canvas, ax, ay };
 }
 
+function genIsoMachineQuantumZero(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
+  const { canvas, ctx, fx, fy, ax, ay } = createMachineCanvas();
+  const wx = 0.44;
+  const wy = 0.34;
+
+  // Pearl-white & emerald zero-power superconducting rig
+  drawIsoBox(ctx, fx, fy, wx, wy, 10, '#f1f5f9', '#cbd5e1', '#94a3b8', '#065f46');
+
+  // Glowing emerald superconducting core on top
+  const c1 = isoPt(fx, fy, wx, wy, 0.08, wy * 0.5, 10);
+  const c2 = isoPt(fx, fy, wx, wy, wx - 0.08, wy * 0.5, 10);
+  drawPixelLine(ctx, c1.x, c1.y, c2.x, c2.y, '#10b981');
+  const mid = isoPt(fx, fy, wx, wy, wx * 0.5, wy * 0.5, 10);
+  px(ctx, mid.x, mid.y, '#ecfeff');
+
+  // Emerald/cyan energy vents
+  for (const z of [4, 7]) {
+    const l1 = isoPt(fx, fy, wx, wy, 0.08, wy, z);
+    const l2 = isoPt(fx, fy, wx, wy, wx - 0.08, wy, z);
+    drawPixelLine(ctx, l1.x, l1.y, l2.x, l2.y, z === 7 ? '#34d399' : '#22d3ee');
+  }
+  const rV = isoPt(fx, fy, wx, wy, wx, wy * 0.5, 5);
+  rect(ctx, rV.x - 1, rV.y - 2, 2, 4, '#34d399');
+
+  return { canvas, ax, ay };
+}
+
 function genIsoMachineLumaBox(): { canvas: HTMLCanvasElement; ax: number; ay: number } {
   const { canvas, ctx, fx, fy, ax, ay } = createMachineCanvas();
   const wx = 0.44;
@@ -1271,6 +1298,8 @@ export function registerIsometricTextures(scene: Phaser.Scene): void {
   registerSprite(scene, 'iso_machine_titan', mTitan.canvas, mTitan.ax, mTitan.ay);
   const mQuantum = genIsoMachineQuantum();
   registerSprite(scene, 'iso_machine_quantum', mQuantum.canvas, mQuantum.ax, mQuantum.ay);
+  const mZero = genIsoMachineQuantumZero();
+  registerSprite(scene, 'iso_machine_quantum_zero', mZero.canvas, mZero.ax, mZero.ay);
 
   // 6. Contact Shadows
   const sh1x1 = genIsoShadow(1, 1);

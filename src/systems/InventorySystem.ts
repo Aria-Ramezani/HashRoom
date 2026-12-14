@@ -9,6 +9,7 @@ import { MINING_CONFIG } from '../data/balance';
 import { eventBus } from '../game/EventBus';
 import { generateId } from '../game/GameState';
 import type { GameState, MachineInstance } from '../types/game';
+import { recordExpense } from './StatsHelper';
 
 /**
  * Purchases a mining machine and adds it to inventory and machinesById.
@@ -26,6 +27,7 @@ export function buyMachine(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId('mach');
   const machine: MachineInstance = {
     instanceId,
@@ -66,6 +68,7 @@ export function buyRack(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId('rack');
   state.inventory.racks.push({
     instanceId,
@@ -96,6 +99,7 @@ export function buyCooling(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId('cool');
   state.inventory.cooling.push({
     instanceId,
@@ -126,6 +130,7 @@ export function buyDecoration(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId(def.wallMounted ? 'wall' : 'deco');
   const itemRef = {
     instanceId,
@@ -162,6 +167,7 @@ export function buyWorkstation(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId('ws');
   state.inventory.workstations.push({
     instanceId,
@@ -193,6 +199,7 @@ export function buyAndApplyFloorStyle(
   if (!alreadyOwned) {
     if (state.cash < def.price) return { ok: false, error: 'Insufficient cash.' };
     state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+    recordExpense(state, 'properties', def.price);
     state.ownedFloorStyles.push(styleId);
   }
 
@@ -218,6 +225,7 @@ export function buyAndApplyWallpaper(
   if (!alreadyOwned) {
     if (state.cash < def.price) return { ok: false, error: 'Insufficient cash.' };
     state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+    recordExpense(state, 'properties', def.price);
     state.ownedWallpapers.push(wallpaperId);
   }
 
@@ -248,6 +256,7 @@ export function buyFood(
   }
 
   state.cash = Math.max(0, Number((state.cash - totalCost).toFixed(8)));
+  recordExpense(state, 'foodAndMedical', totalCost);
   state.inventory.foods[def.id] = (state.inventory.foods[def.id] ?? 0) + qty;
 
   eventBus.emit('sound:play', { key: 'buy' });

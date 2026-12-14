@@ -1,7 +1,7 @@
 import { ELECTRICITY_CONFIG } from '../data/balance';
 import { POWER_EQUIPMENT_MAP } from '../data/powerEquipment';
 import { eventBus } from '../game/EventBus';
-import { t } from '../i18n';
+import { t, tItem } from '../i18n';
 import { payBill, reconnectPower } from '../systems/BillingSystem';
 import {
   computePowerDistribution,
@@ -55,27 +55,39 @@ export class ElectricityPanel {
     if (action === 'reset-breaker') {
       const res = resetBreaker(state);
       if (res.ok) {
-        pushNotification(state, t('electricity.resetBreaker'), t('common.online'), 'success');
+        pushNotification(state, t('electricity.resetBreaker'), t('common.online'), 'success', {
+          titleKey: 'electricity.resetBreaker',
+          messageKey: 'common.online',
+        });
       } else {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, t('common.overloaded'), res.error ?? 'Cannot reset breaker.', 'danger');
+        pushNotification(state, t('common.overloaded'), res.error ?? t('electricity.cannotReset'), 'danger', {
+          titleKey: 'common.overloaded',
+        });
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'reconnect') {
       const res = reconnectPower(state);
       if (!res.ok) {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, t('common.disconnected'), res.error ?? 'Cannot reconnect power.', 'danger');
+        pushNotification(state, t('common.disconnected'), res.error ?? t('electricity.cannotReconnect'), 'danger', {
+          titleKey: 'common.disconnected',
+        });
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'pay-bill') {
       const billId = btn.dataset.billId!;
       const res = payBill(state, billId);
       if (res.ok) {
-        pushNotification(state, t('electricity.payBill'), 'Electricity bill paid successfully.', 'success');
+        pushNotification(state, t('electricity.payBill'), t('electricity.billPaidMsg'), 'success', {
+          titleKey: 'electricity.payBill',
+          messageKey: 'electricity.billPaidMsg',
+        });
       } else {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, 'Payment Failed', res.error ?? 'Cannot pay bill.', 'danger');
+        pushNotification(state, t('electricity.paymentFailed'), res.error ?? t('inventory.actionFailed'), 'danger', {
+          titleKey: 'electricity.paymentFailed',
+        });
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'toggle-gen') {
@@ -87,7 +99,9 @@ export class ElectricityPanel {
       const res = repairYardPowerEquipment(state, id);
       if (!res.ok) {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, 'Repair Failed', res.error ?? 'Cannot repair equipment.', 'danger');
+        pushNotification(state, t('notif.repairFailedTitle'), res.error ?? t('inventory.actionFailed'), 'danger', {
+          titleKey: 'notif.repairFailedTitle',
+        });
       }
       eventBus.emit('state:changed', state);
     } else if (action === 'open-yard') {
@@ -117,15 +131,19 @@ export class ElectricityPanel {
           ? 'badge-amber'
           : 'badge-red';
 
+    const activePropName = activeProp
+      ? tItem('properties', activeProp.definitionId, 'name', activeProp.name)
+      : t('property.yardLabelFallback');
+
     const alertsHtml = `
       ${
         electricity.breakerTripped
           ? `<div class="pixel-card" style="padding:12px; border-color:var(--accent-amber); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
               <div>
-                <strong style="color:var(--accent-amber);">⚡ ${t('electricity.shortageWarning')}</strong>
-                <div class="item-desc">${t('electricity.sheddingActive')} (${formatWatts(electricity.currentDemandWatts)} / ${formatWatts(dist.totalAvailableWatts)})</div>
+                <strong style="color:var(--accent-amber);">⚡ ${escapeHtml(t('electricity.shortageWarning'))}</strong>
+                <div class="item-desc">${escapeHtml(t('electricity.sheddingActive'))} (<span class="ltr-num">${formatWatts(electricity.currentDemandWatts)} / ${formatWatts(dist.totalAvailableWatts)}</span>)</div>
               </div>
-              <button class="btn btn-amber" data-action="reset-breaker">${t('electricity.resetBreaker')}</button>
+              <button class="btn btn-amber" data-action="reset-breaker">${escapeHtml(t('electricity.resetBreaker'))}</button>
             </div>`
           : ''
       }
@@ -133,10 +151,10 @@ export class ElectricityPanel {
         electricity.disconnectedForUnpaidBill
           ? `<div class="pixel-card" style="padding:12px; border-color:var(--accent-red); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
               <div>
-                <strong style="color:var(--accent-red);">🔌 ${t('common.disconnected')}</strong>
-                <div class="item-desc">Pay all overdue bills below, then pay the ${formatUsd(electricity.reconnectionFeeDue)} reconnection fee.</div>
+                <strong style="color:var(--accent-red);">🔌 ${escapeHtml(t('common.disconnected'))}</strong>
+                <div class="item-desc">${escapeHtml(t('electricity.disconnectedDesc', { fee: formatUsd(electricity.reconnectionFeeDue) }))}</div>
               </div>
-              <button class="btn btn-danger" data-action="reconnect">${t('electricity.reconnectPower')} (${formatUsd(electricity.reconnectionFeeDue, 0)})</button>
+              <button class="btn btn-danger" data-action="reconnect">${escapeHtml(t('electricity.reconnectPower'))} (<span class="ltr-num">${formatUsd(electricity.reconnectionFeeDue, 0)}</span>)</button>
             </div>`
           : ''
       }
@@ -145,8 +163,8 @@ export class ElectricityPanel {
     const yardEquipmentHtml =
       yardPowerObjs.length === 0
         ? `<div class="pixel-card" style="padding:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <span class="item-desc">No power generation or battery equipment installed in ${escapeHtml(activeProp?.name ?? 'Yard')} yet. Buy solar panels, wind turbines, generators, or batteries in the Shop and place them in your Outdoor Yard!</span>
-            <button class="btn btn-primary btn-sm" data-action="open-yard">${t('property.yardAccess')}</button>
+            <span class="item-desc">${escapeHtml(t('electricity.noYardPower', { prop: activePropName }))}</span>
+            <button class="btn btn-primary btn-sm" data-action="open-yard">${escapeHtml(t('property.yardAccess'))}</button>
           </div>`
         : `<div class="grid-cards">
             ${yardPowerObjs
@@ -155,27 +173,28 @@ export class ElectricityPanel {
                 if (!def) return '';
                 const isBat = def.type === 'battery';
                 const statusStr = obj.enabled ? t('common.enabled') : t('common.disabled');
+                const eqName = tItem('power', def.id, 'name', def.name);
                 return `
                   <div class="pixel-card item-card">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                      <span class="item-title">${escapeHtml(def.name)}</span>
-                      <span class="badge ${obj.enabled ? 'badge-green' : 'badge-amber'}">${statusStr}</span>
+                      <span class="item-title">${escapeHtml(eqName)}</span>
+                      <span class="badge ${obj.enabled ? 'badge-green' : 'badge-amber'}">${escapeHtml(statusStr)}</span>
                     </div>
                     <div class="stat-pills">
                       ${
                         isBat
-                          ? `<span class="stat-pill">🔋 ${formatNumber(obj.storedKwh ?? 0, 2)} / ${formatNumber(def.storageKwh ?? 0, 1)} kWh</span>`
-                          : `<span class="stat-pill">⚡ ${formatWatts(def.outputWatts)} rated</span>`
+                          ? `<span class="stat-pill ltr-num">🔋 ${formatNumber(obj.storedKwh ?? 0, 2)} / ${formatNumber(def.storageKwh ?? 0, 1)} kWh</span>`
+                          : `<span class="stat-pill">⚡ <span class="ltr-num">${formatWatts(def.outputWatts)}</span> ${escapeHtml(t('electricity.ratedLabel'))}</span>`
                       }
-                      <span class="stat-pill">🛠 ${Math.round(obj.condition)}% Cond</span>
-                      <span class="stat-pill">📍 (${obj.gridX}, ${obj.gridY})</span>
+                      <span class="stat-pill">🛠 <span class="ltr-num">${formatNumber(Math.round(obj.condition), 0)}%</span> ${escapeHtml(t('inventory.meta.cond'))}</span>
+                      <span class="stat-pill ltr-num">📍 (${obj.gridX}, ${obj.gridY})</span>
                     </div>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <div class="card-btn-row">
                       <button class="btn btn-sm ${obj.enabled ? '' : 'btn-primary'}" data-action="toggle-gen" data-gen-id="${obj.instanceId}">
-                        ${obj.enabled ? 'Turn Off' : 'Turn On'}
+                        ${escapeHtml(obj.enabled ? t('mining.turnOff') : t('mining.turnOn'))}
                       </button>
                       <button class="btn btn-sm btn-amber" data-action="repair-gen" data-gen-id="${obj.instanceId}" ${obj.condition >= 99 ? 'disabled' : ''}>
-                        Service
+                        ${escapeHtml(t('electricity.serviceBtn'))}
                       </button>
                     </div>
                   </div>
@@ -186,35 +205,43 @@ export class ElectricityPanel {
 
     const billsHtml =
       bills.length === 0
-        ? `<p class="item-desc">${t('electricity.noBills')}</p>`
+        ? `<p class="item-desc">${escapeHtml(t('electricity.noBills'))}</p>`
         : `<div class="table-scroll"><table class="pixel-table">
             <thead>
-              <tr><th>Period</th><th>Grid Imported</th><th>Fixed Fee</th><th>Total</th><th>Due</th><th>Status</th><th>Action</th></tr>
+              <tr>
+                <th>${escapeHtml(t('electricity.billsCol.period'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.imported'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.fixedFee'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.total'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.due'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.status'))}</th>
+                <th>${escapeHtml(t('electricity.billsCol.action'))}</th>
+              </tr>
             </thead>
             <tbody>
               ${bills
                 .map(
                   (b) => `
                 <tr>
-                  <td>M${String(b.month).padStart(2, '0')} / Yr ${b.year}</td>
-                  <td>${formatNumber(b.kwhConsumed, 1)} kWh</td>
-                  <td>${formatUsd(b.fixedFee)}</td>
-                  <td style="font-weight:700; color:var(--accent-amber);">${formatUsd(b.totalAmount)}</td>
-                  <td>D${String(b.dueDay).padStart(2, '0')}/M${String(b.dueMonth).padStart(2, '0')}</td>
+                  <td>${escapeHtml(t('payroll.periodLabel', { month: String(b.month).padStart(2, '0'), year: b.year }))}</td>
+                  <td class="ltr-num">${formatNumber(b.kwhConsumed, 1)} kWh</td>
+                  <td class="ltr-num">${formatUsd(b.fixedFee)}</td>
+                  <td class="ltr-num" style="font-weight:700; color:var(--accent-amber);">${formatUsd(b.totalAmount)}</td>
+                  <td>${escapeHtml(t('electricity.billDueDate', { day: String(b.dueDay).padStart(2, '0'), month: String(b.dueMonth).padStart(2, '0') }))}</td>
                   <td>
                     ${
                       b.paid
-                        ? '<span class="badge badge-green">PAID</span>'
+                        ? `<span class="badge badge-green">${escapeHtml(t('electricity.statusPaid'))}</span>`
                         : b.overdue
-                          ? '<span class="badge badge-red">OVERDUE</span>'
-                          : '<span class="badge badge-amber">UNPAID</span>'
+                          ? `<span class="badge badge-red">${escapeHtml(t('electricity.statusOverdue'))}</span>`
+                          : `<span class="badge badge-amber">${escapeHtml(t('electricity.statusUnpaid'))}</span>`
                     }
                   </td>
                   <td>
                     ${
                       b.paid
                         ? '—'
-                        : `<button class="btn btn-sm btn-success" data-action="pay-bill" data-bill-id="${b.id}" ${state.cash >= b.totalAmount ? '' : 'disabled'}>${t('electricity.payBill')}</button>`
+                        : `<button class="btn btn-sm btn-success" data-action="pay-bill" data-bill-id="${b.id}" ${state.cash >= b.totalAmount ? '' : 'disabled'}>${escapeHtml(t('electricity.payBill'))}</button>`
                     }
                   </td>
                 </tr>
@@ -224,57 +251,66 @@ export class ElectricityPanel {
             </tbody>
           </table></div>`;
 
+    const hasGenerators = yardPowerObjs.some((o) => {
+      const d = POWER_EQUIPMENT_MAP[o.definitionId];
+      return d && (d.type === 'diesel' || d.type === 'advanced_gen');
+    });
+    const gridStatusText = t(`electricity.gridStatus.${electricity.status}`);
+
     this.container.innerHTML = `
       ${alertsHtml}
       <div class="grid-summary">
         <div class="summary-card">
-          <div class="summary-label">${t('common.status')}</div>
-          <div class="summary-value"><span class="badge ${statusBadge}" style="font-size:11px;">${electricity.status}</span></div>
+          <div class="summary-label">${escapeHtml(t('common.status'))}</div>
+          <div class="summary-value"><span class="badge ${statusBadge}" style="font-size:11px;">${escapeHtml(gridStatusText)}</span></div>
         </div>
         <div class="summary-card">
-          <div class="summary-label">${t('electricity.instantDemand')} / ${t('electricity.totalCapacity')}</div>
-          <div class="summary-value" style="font-size:17px;">${formatWatts(electricity.currentDemandWatts)} / ${formatWatts(dist.totalAvailableWatts)}</div>
+          <div class="summary-label">${escapeHtml(t('electricity.instantDemand'))} / ${escapeHtml(t('electricity.totalCapacity'))}</div>
+          <div class="summary-value ltr-num" style="font-size:17px;">${formatWatts(electricity.currentDemandWatts)} / ${formatWatts(dist.totalAvailableWatts)}</div>
         </div>
         <div class="summary-card">
-          <div class="summary-label">${t('electricity.utilitySupply')}</div>
-          <div class="summary-value" style="color:var(--accent-cyan);">${formatWatts(dist.utilityCapacityWatts)}</div>
+          <div class="summary-label">${escapeHtml(t('electricity.utilitySupply'))}</div>
+          <div class="summary-value ltr-num" style="color:var(--accent-cyan);">${formatWatts(dist.utilityCapacityWatts)}</div>
         </div>
         <div class="summary-card">
-          <div class="summary-label">${t('electricity.yardGeneration')}</div>
-          <div class="summary-value" style="color:var(--accent-green);">${formatWatts(dist.yardGenerationWatts)}</div>
+          <div class="summary-label">${escapeHtml(t('electricity.yardGeneration'))}</div>
+          <div class="summary-value ltr-num" style="color:var(--accent-green);">${formatWatts(dist.yardGenerationWatts)}</div>
         </div>
         <div class="summary-card">
-          <div class="summary-label">${t('electricity.gridImport')}</div>
-          <div class="summary-value" style="color:var(--accent-amber);">${formatWatts(electricity.gridImportWatts)}</div>
+          <div class="summary-label">${escapeHtml(t('electricity.gridImport'))}</div>
+          <div class="summary-value ltr-num" style="color:var(--accent-amber);">${formatWatts(electricity.gridImportWatts)}</div>
         </div>
         <div class="summary-card">
-          <div class="summary-label">${t('electricity.batteryStorage')}</div>
-          <div class="summary-value" style="font-size:17px;">${formatNumber(dist.batteryStoredKwh, 2)} / ${formatNumber(dist.batteryCapacityKwh, 1)} kWh</div>
+          <div class="summary-label">${escapeHtml(t('electricity.batteryStorage'))}</div>
+          <div class="summary-value ltr-num" style="font-size:17px;">${formatNumber(dist.batteryStoredKwh, 2)} / ${formatNumber(dist.batteryCapacityKwh, 1)} kWh</div>
         </div>
       </div>
 
       <div class="pixel-card" style="padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-          <strong>Live Infrastructure Telemetry</strong>
-          <button class="btn btn-primary btn-sm" data-action="open-yard">${t('property.yardAccess')}</button>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong>${escapeHtml(t('electricity.telemetryTitle'))}</strong>
+            ${hasGenerators ? `<span class="badge badge-cyan">${escapeHtml(t('electricity.autoBackupBadge'))}</span>` : ''}
+          </div>
+          <button class="btn btn-primary btn-sm" data-action="open-yard">${escapeHtml(t('property.yardAccess'))}</button>
         </div>
         <div class="stat-pills">
-          <span class="stat-pill">☀ ${t('electricity.solarOutput')}: ${formatWatts(dist.solarWatts)} (${solarPct}% sun)</span>
-          <span class="stat-pill">🌬 ${t('electricity.windOutput')}: ${formatWatts(dist.windWatts)} (${windPct}% wind)</span>
-          <span class="stat-pill">⛽ ${t('electricity.dieselOutput')}: ${formatWatts(dist.dieselWatts)}</span>
-          <span class="stat-pill">📥 Grid Import Month: ${formatNumber(electricity.currentMonthGridImportKwh, 1)} kWh</span>
-          <span class="stat-pill">⛽ ${t('electricity.fuelCost')}: ${formatUsd(electricity.currentMonthFuelCost + electricity.currentMonthMaintenanceCost)}</span>
-          <span class="stat-pill">🧾 ${t('electricity.monthlyEstimate')}: ${formatUsd(estDaily)}/d • ${formatUsd(estMonthly)}/mo ($${ELECTRICITY_CONFIG.ratePerKwh.toFixed(2)}/kWh)</span>
+          <span class="stat-pill">☀ ${escapeHtml(t('electricity.solarOutput'))}: <span class="ltr-num">${formatWatts(dist.solarWatts)}</span> (${formatNumber(solarPct, 0)}% ${escapeHtml(t('electricity.sunPctLabel'))})</span>
+          <span class="stat-pill">🌬 ${escapeHtml(t('electricity.windOutput'))}: <span class="ltr-num">${formatWatts(dist.windWatts)}</span> (${formatNumber(windPct, 0)}% ${escapeHtml(t('electricity.windPctLabel'))})</span>
+          <span class="stat-pill">⛽ ${escapeHtml(t('electricity.dieselOutput'))}: <span class="ltr-num">${formatWatts(dist.dieselWatts)}</span></span>
+          <span class="stat-pill">📥 ${escapeHtml(t('electricity.gridImportMonth'))}: <span class="ltr-num">${formatNumber(electricity.currentMonthGridImportKwh, 1)} kWh</span></span>
+          <span class="stat-pill">⛽ ${escapeHtml(t('electricity.fuelCost'))}: <span class="ltr-num">${formatUsd(electricity.currentMonthFuelCost + electricity.currentMonthMaintenanceCost)}</span></span>
+          <span class="stat-pill">🧾 ${escapeHtml(t('electricity.monthlyEstimate'))}: <span class="ltr-num">${formatUsd(estDaily)}</span>${escapeHtml(t('common.perDay'))} • <span class="ltr-num">${formatUsd(estMonthly)}</span>${escapeHtml(t('common.perMonth'))} (<span class="ltr-num">${formatUsd(ELECTRICITY_CONFIG.ratePerKwh)}/kWh</span>)</span>
         </div>
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">Yard Power Equipment (${escapeHtml(activeProp?.name ?? 'Yard')})</strong>
+        <strong style="display:block; margin-bottom:8px;">${escapeHtml(t('electricity.yardEquipmentTitle', { prop: activePropName }))}</strong>
         ${yardEquipmentHtml}
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">${t('electricity.billsTitle')}</strong>
+        <strong style="display:block; margin-bottom:8px;">${escapeHtml(t('electricity.billsTitle'))}</strong>
         <div class="pixel-card" style="padding:12px;">${billsHtml}</div>
       </div>
     `;

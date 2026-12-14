@@ -6,6 +6,7 @@ import type { GameState, OwnedVehicle, PropertyInstance } from '../types/game';
 import { pushNotification } from './NotificationSystem';
 import { getActiveProperty, getHighestOwnedPropertyTier, recomputePlayerLevel } from './PropertySystem';
 import { calculateResaleQuote } from './SellingSystem';
+import { recordExpense } from './StatsHelper';
 
 function findAvailableParkingSlot(
   prop: PropertyInstance,
@@ -86,6 +87,7 @@ export function buyVehicle(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'vehicles', def.price);
   const instanceId = generateId('veh');
   const vehicle: OwnedVehicle = {
     instanceId,
@@ -111,6 +113,14 @@ export function buyVehicle(
     'Vehicle Purchased!',
     `${def.name} has been delivered and parked at ${targetProp.name}.`,
     'success',
+    {
+      titleKey: 'notif.vehBoughtTitle',
+      messageKey: 'notif.vehBoughtMsg',
+      messageVars: {
+        name: `veh.${def.id}`,
+        prop: `prop.${targetProp.definitionId}`,
+      },
+    },
   );
   return { ok: true, vehicle };
 }
@@ -219,6 +229,14 @@ export function sellVehicle(
     'Vehicle Sold',
     `Sold ${def?.name ?? 'Vehicle'} for $${quote.salePrice.toFixed(2)}.`,
     'success',
+    {
+      titleKey: 'notif.vehSoldTitle',
+      messageKey: 'notif.vehSoldMsg',
+      messageVars: {
+        name: def ? `veh.${def.id}` : '@t:vehicles.vehicleFallback',
+        price: quote.salePrice.toFixed(2),
+      },
+    },
   );
   return { ok: true, salePrice: quote.salePrice };
 }

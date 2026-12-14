@@ -2,23 +2,48 @@ import { EMPLOYEE_CONFIG } from '../data/balance';
 import { WORKSTATION_MAP } from '../data/workstations';
 import { eventBus } from '../game/EventBus';
 import { getCharacterPortraitUrl } from '../graphics/CharacterSprites';
-import { t } from '../i18n';
+import { getLanguage, t, tItem } from '../i18n';
 import {
   assignEmployeeToWorkstation,
   dismissEmployee,
+  getAccountantCandidates,
   getFreeCompatibleWorkstations,
   getManagerCandidates,
   getTechnicianCandidates,
+  hireAccountant,
   hireManager,
   hireTechnician,
 } from '../systems/EmployeeSystem';
 import { pushNotification } from '../systems/NotificationSystem';
-import type { GameState } from '../types/game';
+import { settleUnpaidWages } from '../systems/PayrollSystem';
+import type { EmployeeRole, GameState } from '../types/game';
+import { localizeDigits } from '../utils/numberFormat';
+import { buildPayrollHtml } from './PayrollPanel';
 import { escapeHtml, formatUsd, showConfirmDialog } from './utils';
+
+type StaffTab = 'workforce' | 'payroll';
+
+function roleTitle(role: EmployeeRole): string {
+  switch (role) {
+    case 'technician':
+      return t('employees.roleTechnician');
+    case 'manager':
+      return t('employees.roleManager');
+    case 'accountant':
+      return t('employees.roleAccountant');
+    case 'trader':
+      return t('employees.roleTrader');
+  }
+}
 
 export class StaffPanel {
   private container: HTMLElement | null = null;
   private stateRef: GameState | null = null;
+  private activeTab: StaffTab = 'workforce';
+
+  public setTab(tab: StaffTab): void {
+    this.activeTab = tab;
+  }
 
   public mount(parent: HTMLElement, state: GameState): void {
     this.container = parent;
@@ -47,9 +72,14 @@ export class StaffPanel {
     const res = assignEmployeeToWorkstation(state, empId, wsId);
     if (!res.ok) {
       eventBus.emit('sound:play', { key: 'error' });
-      pushNotification(state, 'Assignment Failed', res.error ?? 'Cannot assign desk.', 'danger');
+      pushNotification(state, 'Assignment Failed', res.error ?? 'Cannot assign desk.', 'danger', {
+        titleKey: 'notif.assignFailedTitle',
+      });
     } else {
-      pushNotification(state, 'Workstation Assigned', 'Employee assigned to workstation.', 'success');
+      pushNotification(state, 'Workstation Assigned', 'Employee assigned to workstation.', 'success', {
+        titleKey: 'notif.wsAssignedTitle',
+        messageKey: 'employees.wsAssignedMsg',
+      });
     }
     eventBus.emit('state:changed', state);
   };
@@ -57,6 +87,24 @@ export class StaffPanel {
   private handleClick = (e: Event): void => {
     const state = this.stateRef;
     if (!state) return;
+
+    const tabBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-staff-tab]');
+    if (tabBtn) {
+      this.activeTab = tabBtn.dataset.staffTab as StaffTab;
+      eventBus.emit('sound:play', { key: 'click' });
+      this.render(state);
+      return;
+    }
+
+    const payBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-payroll-action]');
+    if (payBtn && !payBtn.disabled) {
+      if (payBtn.dataset.payrollAction === 'settle-unpaid') {
+        settleUnpaidWages(state);
+        eventBus.emit('state:changed', state);
+      }
+      return;
+    }
+
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-staff-action]');
     if (!btn || btn.disabled) return;
     const action = btn.dataset.staffAction;
@@ -67,13 +115,20 @@ export class StaffPanel {
       if (!cand) return;
       showConfirmDialog({
         title: t('employees.hire'),
-        message: `Hire ${cand.name} (${t('employees.roleTechnician')}) for ${formatUsd(cand.hireFee, 0)} onboarding + ${formatUsd(cand.salaryMonthly, 0)}/mo?`,
+        message: t('employees.confirmHireRole', {
+          name: cand.name,
+          role: t('employees.roleTechnician'),
+          fee: formatUsd(cand.hireFee, 0),
+          salary: formatUsd(cand.salaryMonthly, 0),
+        }),
         confirmLabel: t('employees.hire'),
         onConfirm: () => {
           const res = hireTechnician(state, cand);
           if (!res.ok) {
             eventBus.emit('sound:play', { key: 'error' });
-            pushNotification(state, 'Hire Failed', res.error ?? 'Cannot hire technician.', 'danger');
+            pushNotification(state, 'Hire Failed', res.error ?? 'Cannot hire technician.', 'danger', {
+              titleKey: 'notif.hireFailedTitle',
+            });
           }
           eventBus.emit('state:changed', state);
         },
@@ -84,13 +139,44 @@ export class StaffPanel {
       if (!cand) return;
       showConfirmDialog({
         title: t('employees.hire'),
-        message: `Hire ${cand.name} (${t('employees.roleManager')}) for ${formatUsd(cand.hireFee, 0)} onboarding + ${formatUsd(cand.salaryMonthly, 0)}/mo?`,
+        message: t('employees.confirmHireRole', {
+          name: cand.name,
+          role: t('employees.roleManager'),
+          fee: formatUsd(cand.hireFee, 0),
+          salary: formatUsd(cand.salaryMonthly, 0),
+        }),
         confirmLabel: t('employees.hire'),
         onConfirm: () => {
           const res = hireManager(state, cand);
           if (!res.ok) {
             eventBus.emit('sound:play', { key: 'error' });
-            pushNotification(state, 'Hire Failed', res.error ?? 'Cannot hire manager.', 'danger');
+            pushNotification(state, 'Hire Failed', res.error ?? 'Cannot hire manager.', 'danger', {
+              titleKey: 'notif.hireFailedTitle',
+            });
+          }
+          eventBus.emit('state:changed', state);
+        },
+      });
+    } else if (action === 'hire-acct') {
+      const candId = btn.dataset.candId!;
+      const cand = getAccountantCandidates(state).find((c) => c.id === candId);
+      if (!cand) return;
+      showConfirmDialog({
+        title: t('employees.hire'),
+        message: t('employees.confirmHireRole', {
+          name: cand.name,
+          role: t('employees.roleAccountant'),
+          fee: formatUsd(cand.hireFee, 0),
+          salary: formatUsd(cand.salaryMonthly, 0),
+        }),
+        confirmLabel: t('employees.hire'),
+        onConfirm: () => {
+          const res = hireAccountant(state, cand);
+          if (!res.ok) {
+            eventBus.emit('sound:play', { key: 'error' });
+            pushNotification(state, 'Hire Failed', res.error ?? 'Cannot hire accountant.', 'danger', {
+              titleKey: 'notif.hireFailedTitle',
+            });
           }
           eventBus.emit('state:changed', state);
         },
@@ -117,10 +203,29 @@ export class StaffPanel {
     this.stateRef = state;
     if (!this.container) return;
 
+    const lang = getLanguage();
+    const hasUnpaid = state.employees.some((e) => e.unpaidWages > 0);
+    const tabsHtml = `
+      <div class="tab-row">
+        <button class="tab-btn ${this.activeTab === 'workforce' ? 'active' : ''}" data-staff-tab="workforce">
+          ${t('staff.tabWorkforce')} (${localizeDigits(String(state.employees.length), lang)})
+        </button>
+        <button class="tab-btn ${this.activeTab === 'payroll' ? 'active' : ''}" data-staff-tab="payroll">
+          ${t('staff.tabPayroll')} ${hasUnpaid ? '⚠️' : ''}
+        </button>
+      </div>
+    `;
+
+    if (this.activeTab === 'payroll') {
+      this.container.innerHTML = `${tabsHtml}${buildPayrollHtml(state)}`;
+      return;
+    }
+
     const freeTechDesks = getFreeCompatibleWorkstations(state, 'technician');
     const freeOfficeDesks = getFreeCompatibleWorkstations(state, 'manager');
     const candidates = getTechnicianCandidates(state);
     const mgrCandidates = getManagerCandidates(state);
+    const acctCandidates = getAccountantCandidates(state);
 
     const rosterHtml =
       state.employees.length === 0
@@ -129,36 +234,40 @@ export class StaffPanel {
             ${state.employees
               .map((emp) => {
                 const freeForRole = getFreeCompatibleWorkstations(state, emp.role, emp.propertyId);
-                const roleLabel =
-                  emp.role === 'technician'
-                    ? t('employees.roleTechnician')
-                    : emp.role === 'manager'
-                      ? t('employees.roleManager')
-                      : t('employees.roleTrader');
+                const roleLabel = roleTitle(emp.role);
                 const roleBadgeClass =
                   emp.role === 'technician'
                     ? 'badge-cyan'
                     : emp.role === 'manager'
                       ? 'badge-purple'
-                      : 'badge-amber';
+                      : emp.role === 'accountant'
+                        ? 'badge-green'
+                        : 'badge-amber';
                 const taskLabel =
                   emp.taskType === 'repairing'
                     ? t('employees.taskRepairing')
-                    : emp.taskType === 'walking_to_machine' ||
-                        emp.taskType === 'approaching_machine' ||
-                        emp.taskType === 'returning_to_workstation' ||
-                        emp.taskType === 'walking_to_desk'
-                      ? t('employees.taskWalking')
-                      : emp.taskType === 'trading'
-                        ? t('employees.taskTrading')
-                        : emp.taskType === 'working_at_desk'
-                          ? t('employees.taskWorking')
-                          : t('employees.taskIdle');
+                    : emp.taskType === 'repairing_power'
+                      ? t('employees.taskRepairingPower')
+                      : emp.taskType === 'resetting_breaker'
+                        ? t('employees.taskResettingBreaker')
+                        : emp.taskType === 'walking_to_machine' ||
+                            emp.taskType === 'approaching_machine' ||
+                            emp.taskType === 'walking_to_power_equipment' ||
+                            emp.taskType === 'walking_to_panel' ||
+                            emp.taskType === 'returning_to_workstation' ||
+                            emp.taskType === 'walking_to_desk'
+                          ? t('employees.taskWalking')
+                          : emp.taskType === 'trading'
+                            ? t('employees.taskTrading')
+                            : emp.taskType === 'working_at_desk'
+                              ? t('employees.taskWorking')
+                              : t('employees.taskIdle');
 
                 const wsOptions = freeForRole
                   .map((fw) => {
                     const def = WORKSTATION_MAP[fw.workstation.definitionId];
-                    return `<option value="${fw.workstation.instanceId}">${escapeHtml(def?.name ?? 'Desk')} (${escapeHtml(fw.floor.name)})</option>`;
+                    const wsName = def ? tItem('workstations', def.id, 'name', def.name) : t('employees.deskFallback');
+                    return `<option value="${fw.workstation.instanceId}">${escapeHtml(wsName)} (${escapeHtml(fw.floor.name)})</option>`;
                   })
                   .join('');
 
@@ -168,22 +277,22 @@ export class StaffPanel {
                   <div class="pixel-card item-card">
                     <div class="item-card-top">
                       <img src="${getCharacterPortraitUrl(emp.spriteVariant)}" class="pixel-img" style="width:48px; height:48px; border:2px solid var(--border-bright);" alt="${escapeHtml(emp.name)}" />
-                      <div style="flex:1;">
+                      <div style="flex:1; min-width:0;">
                         <div class="item-title">${escapeHtml(emp.name)}</div>
                         <span class="badge ${roleBadgeClass}">${roleLabel}</span>
                       </div>
                     </div>
                     <div class="stat-pills">
                       <span class="stat-pill">📌 ${taskLabel}</span>
-                      <span class="stat-pill">⭐ ${t('employees.skill')} ${emp.skill}</span>
-                      <span class="stat-pill">💰 ${formatUsd(emp.salaryMonthly, 0)}/mo</span>
-                      <span class="stat-pill">😊 ${Math.round(emp.morale)}%</span>
-                      <span class="stat-pill">🖥 ${emp.workstationId ? 'Desk Assigned' : 'No Desk'}</span>
+                      <span class="stat-pill">⭐ ${t('employees.skill')} <span class="ltr-num">${localizeDigits(String(emp.skill), lang)}</span></span>
+                      <span class="stat-pill">💰 <span class="ltr-num">${formatUsd(emp.salaryMonthly, 0)}</span>${t('common.perMonth')}</span>
+                      <span class="stat-pill">😊 <span class="ltr-num">${localizeDigits(String(Math.round(emp.morale)), lang)}%</span></span>
+                      <span class="stat-pill">🖥 ${emp.workstationId ? t('employees.deskAssigned') : t('employees.noDesk')}</span>
                     </div>
-                    <div class="item-desc">Latest: ${escapeHtml(recentLog)}</div>
-                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                      <select class="pixel-input" style="flex:1; min-width:130px;" data-assign-emp="${emp.instanceId}">
-                        <option value="">${emp.workstationId ? 'Reassign Desk...' : t('employees.assignDesk')}</option>
+                    <div class="item-desc">${t('employees.latestLog')}: ${escapeHtml(recentLog)}</div>
+                    <div class="card-btn-row">
+                      <select class="pixel-select" style="flex:1; min-width:120px; padding:4px 8px; font-size:12px;" data-assign-emp="${emp.instanceId}">
+                        <option value="">${emp.workstationId ? t('employees.reassignDesk') : t('employees.assignDesk')}</option>
                         ${wsOptions}
                       </select>
                       <button class="btn btn-danger btn-sm" data-staff-action="dismiss" data-emp-id="${emp.instanceId}">${t('employees.fire')}</button>
@@ -201,22 +310,54 @@ export class StaffPanel {
           <div class="pixel-card item-card">
             <div class="item-card-top">
               <img src="${getCharacterPortraitUrl(c.spriteVariant)}" class="pixel-img" style="width:48px; height:48px; border:2px solid var(--border-bright);" alt="${escapeHtml(c.name)}" />
-              <div>
+              <div style="min-width:0;">
                 <div class="item-title">${escapeHtml(c.name)}</div>
                 <span class="badge badge-cyan">${t('employees.roleTechnician')}</span>
               </div>
             </div>
+            <p class="item-desc">${t('employees.techDuty')}</p>
             <div class="stat-pills">
-              <span class="stat-pill">🛠 ${t('employees.skill')}: ${c.skill}/10</span>
-              <span class="stat-pill">⚡ ${t('employees.repairSpeed')}: ${c.repairSpeed.toFixed(0)}/hr</span>
-              <span class="stat-pill">💵 ${t('employees.salary')}: ${formatUsd(c.salaryMonthly, 0)}</span>
+              <span class="stat-pill">🛠 ${t('employees.skill')}: <span class="ltr-num">${localizeDigits(`${c.skill}/10`, lang)}</span></span>
+              <span class="stat-pill">⚡ ${t('employees.repairSpeed')}: <span class="ltr-num">${localizeDigits(c.repairSpeed.toFixed(0), lang)}/h</span></span>
+              <span class="stat-pill">💵 ${t('employees.salary')}: <span class="ltr-num">${formatUsd(c.salaryMonthly, 0)}</span></span>
             </div>
             <div class="item-card-footer">
               <span class="price-tag">${formatUsd(c.hireFee, 0)}</span>
               <button class="btn btn-primary btn-sm"
                 data-staff-action="hire-tech" data-cand-id="${c.id}"
                 ${canHire ? '' : 'disabled'}>
-                ${freeTechDesks.length === 0 ? 'Need Free Desk' : canHire ? t('employees.hire') : t('common.needCash')}
+                ${freeTechDesks.length === 0 ? t('employees.needDesk') : canHire ? t('employees.hire') : t('common.needCash')}
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const acctHtml = acctCandidates
+      .map((c) => {
+        const canHire = freeOfficeDesks.length > 0 && state.cash >= c.hireFee;
+        return `
+          <div class="pixel-card item-card" style="border-color:rgba(74,222,128,0.45);">
+            <div class="item-card-top">
+              <img src="${getCharacterPortraitUrl(c.spriteVariant)}" class="pixel-img" style="width:48px; height:48px; border:2px solid var(--accent-green);" alt="${escapeHtml(c.name)}" />
+              <div style="min-width:0;">
+                <div class="item-title">${escapeHtml(c.name)}</div>
+                <span class="badge badge-green">${t('employees.roleAccountant')}</span>
+              </div>
+            </div>
+            <p class="item-desc">${t('employees.accountantDuty')}</p>
+            <div class="stat-pills">
+              <span class="stat-pill">⭐ ${t('employees.skill')}: <span class="ltr-num">${localizeDigits(`${c.skill}/10`, lang)}</span></span>
+              <span class="stat-pill">🧾 ${t('employees.autoCollect')}</span>
+              <span class="stat-pill">💵 ${t('employees.salary')}: <span class="ltr-num">${formatUsd(c.salaryMonthly, 0)}</span></span>
+            </div>
+            <div class="item-card-footer">
+              <span class="price-tag">${formatUsd(c.hireFee, 0)}</span>
+              <button class="btn btn-success btn-sm"
+                data-staff-action="hire-acct" data-cand-id="${c.id}"
+                ${canHire ? '' : 'disabled'}>
+                ${freeOfficeDesks.length === 0 ? t('employees.needDesk') : canHire ? t('employees.hire') : t('common.needCash')}
               </button>
             </div>
           </div>
@@ -231,22 +372,23 @@ export class StaffPanel {
           <div class="pixel-card item-card">
             <div class="item-card-top">
               <img src="${getCharacterPortraitUrl(c.spriteVariant)}" class="pixel-img" style="width:48px; height:48px; border:2px solid var(--border-bright);" alt="${escapeHtml(c.name)}" />
-              <div>
+              <div style="min-width:0;">
                 <div class="item-title">${escapeHtml(c.name)}</div>
                 <span class="badge badge-purple">${t('employees.roleManager')}</span>
               </div>
             </div>
+            <p class="item-desc">${t('employees.managerDuty')}</p>
             <div class="stat-pills">
-              <span class="stat-pill">⭐ ${t('employees.skill')}: ${c.skill}/10</span>
-              <span class="stat-pill">💼 ${(c.efficiency * 100).toFixed(0)}%</span>
-              <span class="stat-pill">💵 ${t('employees.salary')}: ${formatUsd(c.salaryMonthly, 0)}</span>
+              <span class="stat-pill">⭐ ${t('employees.skill')}: <span class="ltr-num">${localizeDigits(`${c.skill}/10`, lang)}</span></span>
+              <span class="stat-pill">💼 <span class="ltr-num">${localizeDigits((c.efficiency * 100).toFixed(0), lang)}%</span></span>
+              <span class="stat-pill">💵 ${t('employees.salary')}: <span class="ltr-num">${formatUsd(c.salaryMonthly, 0)}</span></span>
             </div>
             <div class="item-card-footer">
               <span class="price-tag">${formatUsd(c.hireFee, 0)}</span>
               <button class="btn btn-primary btn-sm"
                 data-staff-action="hire-mgr" data-cand-id="${c.id}"
                 ${canHire ? '' : 'disabled'}>
-                ${freeOfficeDesks.length === 0 ? 'Need Free Desk' : canHire ? t('employees.hire') : t('common.needCash')}
+                ${freeOfficeDesks.length === 0 ? t('employees.needDesk') : canHire ? t('employees.hire') : t('common.needCash')}
               </button>
             </div>
           </div>
@@ -255,6 +397,7 @@ export class StaffPanel {
       .join('');
 
     this.container.innerHTML = `
+      ${tabsHtml}
       ${
         freeTechDesks.length === 0
           ? `<div class="pixel-card" style="padding:10px; border-color:var(--accent-amber);">
@@ -263,17 +406,22 @@ export class StaffPanel {
           : ''
       }
       <div>
-        <strong style="display:block; margin-bottom:8px;">${t('employees.roster')} (${state.employees.length})</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('employees.roster')} (${localizeDigits(String(state.employees.length), lang)})</strong>
         ${rosterHtml}
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">${t('employees.hireTechnicians')} (${freeTechDesks.length} free desks)</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('employees.hireAccountants')} (${localizeDigits(String(freeOfficeDesks.length), lang)} ${t('employees.freeDesks')})</strong>
+        <div class="grid-cards">${acctHtml}</div>
+      </div>
+
+      <div>
+        <strong style="display:block; margin-bottom:8px;">${t('employees.hireTechnicians')} (${localizeDigits(String(freeTechDesks.length), lang)} ${t('employees.freeDesks')})</strong>
         <div class="grid-cards">${candHtml}</div>
       </div>
 
       <div>
-        <strong style="display:block; margin-bottom:8px;">${t('employees.hireManagers')} (${freeOfficeDesks.length} free desks)</strong>
+        <strong style="display:block; margin-bottom:8px;">${t('employees.hireManagers')} (${localizeDigits(String(freeOfficeDesks.length), lang)} ${t('employees.freeDesks')})</strong>
         <div class="grid-cards">${mgrHtml}</div>
       </div>
     `;

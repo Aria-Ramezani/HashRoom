@@ -28,6 +28,7 @@ import {
   createSpriteImg,
   escapeHtml,
   formatHashrate,
+  formatNumber,
   formatUsd,
   formatWatts,
   showConfirmDialog,
@@ -134,7 +135,13 @@ export class ShopPanel {
         eventBus.emit('state:changed', state);
       } else {
         eventBus.emit('sound:play', { key: 'error' });
-        pushNotification(state, 'Purchase Failed', res.error ?? 'Cannot buy item.', 'danger');
+        pushNotification(
+          state,
+          t('notif.purchaseFailedTitle'),
+          res.error ?? t('inventory.actionFailed'),
+          'danger',
+          { titleKey: 'notif.purchaseFailedTitle' },
+        );
       }
     };
 
@@ -175,7 +182,7 @@ export class ShopPanel {
 
     switch (this.category) {
       case 'machines':
-        return MACHINES.map((m) => {
+        return MACHINES.filter((m) => !m.rewardOnly).map((m) => {
           const canAfford = state.cash >= m.price;
           const mName = tItem('machines', m.id, 'name', m.name);
           const mDesc = tItem('machines', m.id, 'desc', m.description);
@@ -185,24 +192,24 @@ export class ShopPanel {
                 <div class="sprite-frame">${createSpriteImg(m.spriteKey, mName)}</div>
                 <div>
                   <div class="item-title">${escapeHtml(mName)}</div>
-                  <span class="badge badge-cyan">Tier ${m.tier} • ${m.category} • ${m.targetCoin}</span>
+                  <span class="badge badge-cyan">${escapeHtml(t('property.tierLabel', { tier: m.tier }))} • ${escapeHtml(m.category)} • ${m.targetCoin}</span>
                 </div>
               </div>
               <p class="item-desc">${escapeHtml(mDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">⚡ ${formatHashrate(m.hashrate)}</span>
-                <span class="stat-pill">🔌 ${formatWatts(m.powerWatts)}</span>
-                <span class="stat-pill">🔥 +${m.heatOutput} (${m.tempLimit}°C)</span>
-                <span class="stat-pill">⚙ ${(m.efficiency * 100).toFixed(0)}%</span>
-                <span class="stat-pill">🧬 ${m.supportedAlgorithms.join(', ')}</span>
+                <span class="stat-pill ltr-num">⚡ ${formatHashrate(m.hashrate)}</span>
+                <span class="stat-pill ltr-num">🔌 ${formatWatts(m.powerWatts)}</span>
+                <span class="stat-pill ltr-num">🔥 +${formatNumber(m.heatOutput, 0)} (${formatNumber(m.tempLimit, 0)}°C)</span>
+                <span class="stat-pill ltr-num">⚙ ${formatNumber(m.efficiency * 100, 0)}%</span>
+                <span class="stat-pill ltr-num">🧬 ${m.supportedAlgorithms.join(', ')}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(m.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(m.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="machines" data-buy-id="${m.id}"
                   data-buy-price="${m.price}" data-buy-name="${escapeHtml(mName)}"
                   ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -220,21 +227,21 @@ export class ShopPanel {
                 <div class="sprite-frame">${createSpriteImg(r.spriteKey, rName)}</div>
                 <div>
                   <div class="item-title">${escapeHtml(rName)}</div>
-                  <span class="badge badge-amber">${r.capacity} Slots</span>
+                  <span class="badge badge-amber"><span class="ltr-num">${formatNumber(r.capacity, 0)}</span> ${escapeHtml(t('common.slots'))}</span>
                 </div>
               </div>
               <p class="item-desc">${escapeHtml(rDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">📦 ${r.capacity} rigs</span>
-                <span class="stat-pill">📐 ${r.width}x${r.height}</span>
+                <span class="stat-pill">📦 <span class="ltr-num">${formatNumber(r.capacity, 0)}</span> ${escapeHtml(t('shop.rigsUnit'))}</span>
+                <span class="stat-pill ltr-num">📐 ${r.width}x${r.height}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(r.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(r.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="racks" data-buy-id="${r.id}"
                   data-buy-price="${r.price}" data-buy-name="${escapeHtml(rName)}"
                   ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -252,27 +259,28 @@ export class ShopPanel {
               : ws.compatibleRole === 'technician'
                 ? 'badge-green'
                 : 'badge-cyan';
+          const roleLabel = t(`employees.role_${ws.compatibleRole}`);
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
                 <div class="sprite-frame">${createSpriteImg(ws.spriteKey, wName)}</div>
                 <div>
                   <div class="item-title">${escapeHtml(wName)}</div>
-                  <span class="badge ${badgeCol}">${ws.compatibleRole.toUpperCase()} • 1/Desk</span>
+                  <span class="badge ${badgeCol}">${escapeHtml(roleLabel)} • ${escapeHtml(t('shop.onePerDesk'))}</span>
                 </div>
               </div>
               <p class="item-desc">${escapeHtml(wDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">📐 ${ws.width}x${ws.height}</span>
-                <span class="stat-pill">⚡ ${(ws.efficiencyBonus * 100).toFixed(0)}%</span>
+                <span class="stat-pill ltr-num">📐 ${ws.width}x${ws.height}</span>
+                <span class="stat-pill ltr-num">⚡ ${formatNumber(ws.efficiencyBonus * 100, 0)}%</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(ws.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(ws.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="workstations" data-buy-id="${ws.id}"
                   data-buy-price="${ws.price}" data-buy-name="${escapeHtml(wName)}"
                   ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -286,38 +294,39 @@ export class ShopPanel {
           const isBat = p.type === 'battery';
           const pName = tItem('power', p.id, 'name', p.name);
           const pDesc = tItem('power', p.id, 'desc', p.description);
+          const pTypeLabel = t(`powerTypes.${p.type}`);
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
                 <div class="sprite-frame">${createSpriteImg(p.spriteKey, pName)}</div>
                 <div>
                   <div class="item-title">${escapeHtml(pName)}</div>
-                  <span class="badge ${isBat ? 'badge-cyan' : 'badge-green'}">${p.type.toUpperCase()}</span>
+                  <span class="badge ${isBat ? 'badge-cyan' : 'badge-green'}">${escapeHtml(pTypeLabel)}</span>
                 </div>
               </div>
               <p class="item-desc">${escapeHtml(pDesc)}</p>
               <div class="stat-pills">
                 ${
                   isBat
-                    ? `<span class="stat-pill">🔋 ${p.storageKwh} kWh</span><span class="stat-pill">⚡ ${formatWatts(p.maxDischargeWatts ?? 0)}</span>`
-                    : `<span class="stat-pill">⚡ ${formatWatts(p.outputWatts)}</span>`
+                    ? `<span class="stat-pill ltr-num">🔋 ${formatNumber(p.storageKwh ?? 0, 0)} kWh</span><span class="stat-pill ltr-num">⚡ ${formatWatts(p.maxDischargeWatts ?? 0)}</span>`
+                    : `<span class="stat-pill ltr-num">⚡ ${formatWatts(p.outputWatts)}</span>`
                 }
-                ${p.fuelCostPerHour ? `<span class="stat-pill">⛽ ${formatUsd(p.fuelCostPerHour)}${t('common.perHour')}</span>` : ''}
-                <span class="stat-pill">📐 ${p.width}x${p.height}</span>
+                ${p.fuelCostPerHour ? `<span class="stat-pill">⛽ <span class="ltr-num">${formatUsd(p.fuelCostPerHour)}</span>${escapeHtml(t('common.perHour'))}</span>` : ''}
+                <span class="stat-pill ltr-num">📐 ${p.width}x${p.height}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(p.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(p.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="power_gen" data-buy-id="${p.id}"
                   data-buy-price="${p.price}" data-buy-name="${escapeHtml(pName)}"
                   ${tierOk && canAfford ? '' : 'disabled'}>
-                  ${
+                  ${escapeHtml(
                     !tierOk
                       ? t('common.propertyReq', { tier: p.requiredPropertyTier ?? 1 })
                       : canAfford
                         ? t('common.buy')
-                        : t('common.needCash')
-                  }
+                        : t('common.needCash'),
+                  )}
                 </button>
               </div>
             </div>
@@ -329,29 +338,29 @@ export class ShopPanel {
           const canAfford = state.cash >= c.price;
           const cName = tItem('cooling', c.id, 'name', c.name);
           const cDesc = tItem('cooling', c.id, 'desc', c.description);
-          const mountLabel = c.mountType === 'wall' ? 'Wall' : 'Floor';
+          const mountLabel = c.mountType === 'wall' ? t('shop.wallBadge') : t('shop.floorBadge');
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
                 <div class="sprite-frame">${createSpriteImg(c.spriteKey, cName)}</div>
                 <div>
                   <div class="item-title">${escapeHtml(cName)}</div>
-                  <span class="badge badge-cyan">${mountLabel}</span>
+                  <span class="badge badge-cyan">${escapeHtml(mountLabel)}</span>
                 </div>
               </div>
               <p class="item-desc">${escapeHtml(cDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">❄ -${c.coolingPower}°C</span>
-                <span class="stat-pill">🔌 ${formatWatts(c.powerWatts)}</span>
-                <span class="stat-pill">📐 ${c.width}x${c.height}</span>
+                <span class="stat-pill ltr-num">❄ -${formatNumber(c.coolingPower, 0)}°C</span>
+                <span class="stat-pill ltr-num">🔌 ${formatWatts(c.powerWatts)}</span>
+                <span class="stat-pill ltr-num">📐 ${c.width}x${c.height}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(c.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(c.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="cooling" data-buy-id="${c.id}"
                   data-buy-price="${c.price}" data-buy-name="${escapeHtml(cName)}"
                   ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -362,27 +371,33 @@ export class ShopPanel {
         return ROOM_UPGRADES.map((u) => {
           const installed = activeFloor ? activeFloor.upgrades.includes(u.id) : false;
           const canAfford = state.cash >= u.price;
+          const uName = tItem('roomUpgrades', u.id, 'name', u.name);
+          const uDesc = tItem('roomUpgrades', u.id, 'desc', u.description);
+          const effLabel = t(`property.upgradeEffects.${u.effectType}`);
+          const activeFloorName = activeFloor
+            ? tItem('floors', activeFloor.definitionId, 'name', activeFloor.name)
+            : t('property.activeFloorFallback');
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
-                <div class="sprite-frame">${createSpriteImg('tile_wall_top', u.name)}</div>
+                <div class="sprite-frame">${createSpriteImg('tile_wall_top', uName)}</div>
                 <div>
-                  <div class="item-title">${escapeHtml(u.name)}</div>
-                  ${installed ? `<span class="badge badge-green">${t('common.installed')}</span>` : `<span class="badge badge-purple">${u.effectType}</span>`}
+                  <div class="item-title">${escapeHtml(uName)}</div>
+                  ${installed ? `<span class="badge badge-green">${escapeHtml(t('common.installed'))}</span>` : `<span class="badge badge-purple">${escapeHtml(effLabel)}</span>`}
                 </div>
               </div>
-              <p class="item-desc">${escapeHtml(u.description)}</p>
+              <p class="item-desc">${escapeHtml(uDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">🏢 ${escapeHtml(activeFloor?.name ?? 'Active')}</span>
-                <span class="stat-pill">✨ +${Math.round(u.effectValue * 100)}%</span>
+                <span class="stat-pill">🏢 ${escapeHtml(activeFloorName)}</span>
+                <span class="stat-pill ltr-num">✨ +${formatNumber(Math.round(u.effectValue * 100), 0)}%</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(u.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(u.price, 0)}</span>
                 <button class="btn ${installed ? '' : 'btn-primary'} btn-sm"
                   data-buy-cat="room_upgrades" data-buy-id="${u.id}"
-                  data-buy-price="${u.price}" data-buy-name="${escapeHtml(u.name)}"
+                  data-buy-price="${u.price}" data-buy-name="${escapeHtml(uName)}"
                   ${installed || !canAfford ? 'disabled' : ''}>
-                  ${installed ? t('common.installed') : canAfford ? 'Install' : t('common.needCash')}
+                  ${escapeHtml(installed ? t('common.installed') : canAfford ? t('common.install') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -392,28 +407,34 @@ export class ShopPanel {
       case 'decorations':
         return DECORATIONS.map((d) => {
           const canAfford = state.cash >= d.price;
-          const tag = d.wallMounted ? 'Wall' : d.outdoorOnly ? 'Yard' : `Comfort +${d.comfortBonus}`;
+          const dName = tItem('decorations', d.id, 'name', d.name);
+          const dDesc = tItem('decorations', d.id, 'desc', d.description);
+          const tag = d.wallMounted
+            ? t('common.wallMount')
+            : d.outdoorOnly
+              ? t('common.yard')
+              : `${t('common.comfort')} +${formatNumber(d.comfortBonus, 0)}`;
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
-                <div class="sprite-frame">${createSpriteImg(d.spriteKey, d.name)}</div>
+                <div class="sprite-frame">${createSpriteImg(d.spriteKey, dName)}</div>
                 <div>
-                  <div class="item-title">${escapeHtml(d.name)}</div>
-                  <span class="badge badge-purple">${tag}</span>
+                  <div class="item-title">${escapeHtml(dName)}</div>
+                  <span class="badge badge-purple">${escapeHtml(tag)}</span>
                 </div>
               </div>
-              <p class="item-desc">${escapeHtml(d.description)}</p>
+              <p class="item-desc">${escapeHtml(dDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">📐 ${d.width}x${d.height}</span>
-                <span class="stat-pill">🛋 +${d.comfortBonus}</span>
+                <span class="stat-pill ltr-num">📐 ${d.width}x${d.height}</span>
+                <span class="stat-pill ltr-num">🛋 +${formatNumber(d.comfortBonus, 0)}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(d.price, 0)}</span>
+                <span class="price-tag ltr-num">${formatUsd(d.price, 0)}</span>
                 <button class="btn btn-primary btn-sm"
                   data-buy-cat="decorations" data-buy-id="${d.id}"
-                  data-buy-price="${d.price}" data-buy-name="${escapeHtml(d.name)}"
+                  data-buy-price="${d.price}" data-buy-name="${escapeHtml(dName)}"
                   ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -425,22 +446,24 @@ export class ShopPanel {
           const owned = state.ownedFloorStyles.includes(fs.id);
           const applied = activeFloor?.floorStyleId === fs.id;
           const canAfford = owned || state.cash >= fs.price;
+          const fsName = tItem('floorStyles', fs.id, 'name', fs.name);
+          const fsDesc = tItem('floorStyles', fs.id, 'desc', fs.description);
           return `
             <div class="pixel-card item-card">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span class="item-title">${escapeHtml(fs.name)}</span>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span class="item-title">${escapeHtml(fsName)}</span>
                 <span class="badge ${applied ? 'badge-green' : owned ? 'badge-cyan' : 'badge-amber'}">
-                  ${applied ? t('common.active') : owned ? t('common.owned') : 'Floor'}
+                  ${escapeHtml(applied ? t('common.active') : owned ? t('common.owned') : t('shop.floorBadge'))}
                 </span>
               </div>
-              <p class="item-desc">${escapeHtml(fs.description)}</p>
+              <p class="item-desc">${escapeHtml(fsDesc)}</p>
               <div class="item-card-footer">
-                <span class="price-tag">${owned ? t('common.owned') : formatUsd(fs.price, 0)}</span>
+                <span class="price-tag ltr-num">${owned ? escapeHtml(t('common.owned')) : formatUsd(fs.price, 0)}</span>
                 <button class="btn btn-sm ${applied ? '' : 'btn-primary'}"
                   data-buy-cat="styles" data-style-kind="floor" data-buy-id="${fs.id}"
-                  data-buy-price="${owned ? 0 : fs.price}" data-buy-name="${escapeHtml(fs.name)}"
+                  data-buy-price="${owned ? 0 : fs.price}" data-buy-name="${escapeHtml(fsName)}"
                   ${applied || !canAfford ? 'disabled' : ''}>
-                  ${applied ? t('common.active') : owned ? 'Apply Free' : canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(applied ? t('common.active') : owned ? t('common.applyFree') : canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -451,22 +474,24 @@ export class ShopPanel {
           const owned = state.ownedWallpapers.includes(wp.id);
           const applied = activeFloor?.wallpaperStyleId === wp.id;
           const canAfford = owned || state.cash >= wp.price;
+          const wpName = tItem('wallpapers', wp.id, 'name', wp.name);
+          const wpDesc = tItem('wallpapers', wp.id, 'desc', wp.description);
           return `
             <div class="pixel-card item-card">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span class="item-title">${escapeHtml(wp.name)}</span>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span class="item-title">${escapeHtml(wpName)}</span>
                 <span class="badge ${applied ? 'badge-green' : owned ? 'badge-cyan' : 'badge-purple'}">
-                  ${applied ? t('common.active') : owned ? t('common.owned') : 'Wall'}
+                  ${escapeHtml(applied ? t('common.active') : owned ? t('common.owned') : t('shop.wallBadge'))}
                 </span>
               </div>
-              <p class="item-desc">${escapeHtml(wp.description)}</p>
+              <p class="item-desc">${escapeHtml(wpDesc)}</p>
               <div class="item-card-footer">
-                <span class="price-tag">${owned ? t('common.owned') : formatUsd(wp.price, 0)}</span>
+                <span class="price-tag ltr-num">${owned ? escapeHtml(t('common.owned')) : formatUsd(wp.price, 0)}</span>
                 <button class="btn btn-sm ${applied ? '' : 'btn-primary'}"
                   data-buy-cat="styles" data-style-kind="wallpaper" data-buy-id="${wp.id}"
-                  data-buy-price="${owned ? 0 : wp.price}" data-buy-name="${escapeHtml(wp.name)}"
+                  data-buy-price="${owned ? 0 : wp.price}" data-buy-name="${escapeHtml(wpName)}"
                   ${applied || !canAfford ? 'disabled' : ''}>
-                  ${applied ? t('common.active') : owned ? 'Apply Free' : canAfford ? t('common.buy') : t('common.needCash')}
+                  ${escapeHtml(applied ? t('common.active') : owned ? t('common.applyFree') : canAfford ? t('common.buy') : t('common.needCash'))}
                 </button>
               </div>
             </div>
@@ -481,32 +506,34 @@ export class ShopPanel {
           const canBuy1 = state.cash >= f.price;
           const canBuy5 = state.cash >= f.price * 5;
           const owned = state.inventory.foods[f.id] ?? 0;
+          const fName = tItem('foods', f.id, 'name', f.name);
+          const fDesc = tItem('foods', f.id, 'desc', f.description);
           return `
             <div class="pixel-card item-card">
               <div class="item-card-top">
-                <div class="sprite-frame">${createSpriteImg(f.spriteKey, f.name)}</div>
+                <div class="sprite-frame">${createSpriteImg(f.spriteKey, fName)}</div>
                 <div>
-                  <div class="item-title">${escapeHtml(f.name)}</div>
-                  <span class="badge badge-green">${t('common.owned')}: ${owned}</span>
+                  <div class="item-title">${escapeHtml(fName)}</div>
+                  <span class="badge badge-green">${escapeHtml(t('common.owned'))}: <span class="ltr-num">${formatNumber(owned, 0)}</span></span>
                 </div>
               </div>
-              <p class="item-desc">${escapeHtml(f.description)}</p>
+              <p class="item-desc">${escapeHtml(fDesc)}</p>
               <div class="stat-pills">
-                <span class="stat-pill">🍖 +${f.hungerRestore}</span>
-                <span class="stat-pill">❤ +${f.healthRestore}</span>
+                <span class="stat-pill ltr-num">🍖 +${formatNumber(f.hungerRestore, 0)}</span>
+                <span class="stat-pill ltr-num">❤ +${formatNumber(f.healthRestore, 0)}</span>
               </div>
               <div class="item-card-footer">
-                <span class="price-tag">${formatUsd(f.price, 0)}</span>
-                <div style="display:flex; gap:6px;">
+                <span class="price-tag ltr-num">${formatUsd(f.price, 0)}</span>
+                <div class="card-btn-row">
                   <button class="btn btn-success btn-sm"
                     data-buy-cat="food" data-buy-id="${f.id}" data-buy-qty="1"
-                    data-buy-price="${f.price}" data-buy-name="${escapeHtml(f.name)}"
+                    data-buy-price="${f.price}" data-buy-name="${escapeHtml(fName)}"
                     ${canBuy1 ? '' : 'disabled'}>
                     +1
                   </button>
                   <button class="btn btn-primary btn-sm"
                     data-buy-cat="food" data-buy-id="${f.id}" data-buy-qty="5"
-                    data-buy-price="${f.price * 5}" data-buy-name="5x ${escapeHtml(f.name)}"
+                    data-buy-price="${f.price * 5}" data-buy-name="5x ${escapeHtml(fName)}"
                     ${canBuy5 ? '' : 'disabled'}>
                     x5
                   </button>

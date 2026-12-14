@@ -237,47 +237,78 @@ function genWallMountedSprite(
   kind: 'wall_ac' | 'wall_poster' | 'wall_painting' | 'wall_sign' | 'wall_clock' | 'wall_shelf' | 'wall_lamp' | 'wall_elec_panel',
   side: 'left' | 'right',
 ): { canvas: HTMLCanvasElement; ax: number; ay: number } {
-  const w = kind === 'wall_ac' ? 42 : 28;
-  const h = 30;
+  const w = kind === 'wall_ac' ? 46 : 30;
+  const h = kind === 'wall_ac' ? 36 : 32;
   const { canvas, ctx } = createCanvas(w, h);
   const cx = Math.floor(w / 2);
   const cy = Math.floor(h / 2);
-  // Isometric wall shear direction: left wall follows (+2, +1) downwards-right -> slope +0.5; right wall slopes -0.5
-  const s = side === 'left' ? 0.5 : -0.5;
+  // True isometric wall shear direction matching gridToIso:
+  // Back-left wall (gx=0, moving rightwards toward (0,0)) slopes -0.5;
+  // Back-right wall (gy=0, moving rightwards toward (width,0)) slopes +0.5.
+  const s = side === 'left' ? -0.5 : 0.5;
+  // Slight 3D depth protrusion away from the wall into the room
+  const dX = side === 'left' ? 3 : -3;
+  const dY = 1.5;
 
-  const drawWallPanel = (hw: number, hh: number, fill: string, border: string, shadow = '#0f172a') => {
+  const drawWallPanel = (hw: number, hh: number, fill: string, border: string, shadow = '#0f172a', depthSide?: string) => {
     const pts = [
       { x: Math.round(cx - hw), y: Math.round(cy - hh - hw * s) },
       { x: Math.round(cx + hw), y: Math.round(cy - hh + hw * s) },
       { x: Math.round(cx + hw), y: Math.round(cy + hh + hw * s) },
       { x: Math.round(cx - hw), y: Math.round(cy + hh - hw * s) },
     ];
-    fillQuad(ctx, [{ x: pts[0].x + 1, y: pts[0].y + 2 }, { x: pts[1].x + 1, y: pts[1].y + 2 }, { x: pts[2].x + 1, y: pts[2].y + 2 }, { x: pts[3].x + 1, y: pts[3].y + 2 }], shadow);
+    fillQuad(
+      ctx,
+      [
+        { x: Math.round(pts[0].x - dX * 0.6), y: Math.round(pts[0].y + 2) },
+        { x: Math.round(pts[1].x - dX * 0.6), y: Math.round(pts[1].y + 2) },
+        { x: Math.round(pts[2].x - dX * 0.6), y: Math.round(pts[2].y + 2) },
+        { x: Math.round(pts[3].x - dX * 0.6), y: Math.round(pts[3].y + 2) },
+      ],
+      shadow,
+    );
+    if (depthSide) {
+      // Bottom thickness bevel projecting toward the viewer
+      fillQuad(
+        ctx,
+        [
+          pts[3],
+          pts[2],
+          { x: Math.round(pts[2].x + dX), y: Math.round(pts[2].y + dY) },
+          { x: Math.round(pts[3].x + dX), y: Math.round(pts[3].y + dY) },
+        ],
+        depthSide,
+        border,
+      );
+      const facePts = pts.map((p) => ({ x: Math.round(p.x + dX), y: Math.round(p.y + dY) }));
+      fillQuad(ctx, facePts, fill, border);
+      return facePts;
+    }
     fillQuad(ctx, pts, fill, border);
     return pts;
   };
 
   if (kind === 'wall_ac') {
-    drawWallPanel(16, 6, '#e2e8f0', '#475569', '#334155');
-    // Louver vent slit
-    drawPixelLine(ctx, cx - 12, Math.round(cy + 2 - 12 * s), cx + 12, Math.round(cy + 2 + 12 * s), '#1e293b');
-    drawPixelLine(ctx, cx - 12, Math.round(cy + 4 - 12 * s), cx + 12, Math.round(cy + 4 + 12 * s), '#67e8f9');
-    px(ctx, cx + 10, Math.round(cy - 2 + 10 * s), '#22c55e');
+    drawWallPanel(17, 6, '#e2e8f0', '#475569', '#334155', '#94a3b8');
+    // Louver vent slit sheared flush with wall
+    drawPixelLine(ctx, cx - 12 + dX, Math.round(cy + 2 + dY - 12 * s), cx + 12 + dX, Math.round(cy + 2 + dY + 12 * s), '#1e293b');
+    drawPixelLine(ctx, cx - 12 + dX, Math.round(cy + 4 + dY - 12 * s), cx + 12 + dX, Math.round(cy + 4 + dY + 12 * s), '#67e8f9');
+    px(ctx, Math.round(cx + 10 + dX), Math.round(cy - 2 + dY + 10 * s), '#22c55e');
   } else if (kind === 'wall_poster') {
     drawWallPanel(8, 10, '#1e293b', '#e2e8f0');
     drawWallPanel(6, 7, '#0284c7', '#38bdf8');
-    px(ctx, cx - 2, cy - 2, '#facc15');
-    px(ctx, cx + 1, cy, '#facc15');
+    px(ctx, cx - 2, Math.round(cy - 2 - 2 * s), '#facc15');
+    px(ctx, cx + 1, Math.round(cy + 1 * s), '#facc15');
     px(ctx, cx, cy - 3, '#fde047');
   } else if (kind === 'wall_painting') {
     drawWallPanel(10, 7, '#78350f', '#451a03');
     drawWallPanel(8, 5, '#fb923c', '#fde68a');
     drawPixelLine(ctx, cx - 6, Math.round(cy + 1 - 6 * s), cx + 6, Math.round(cy + 1 + 6 * s), '#1e293b');
   } else if (kind === 'wall_sign') {
-    drawWallPanel(11, 5, '#090d16', '#1e293b');
+    drawWallPanel(11, 5, '#090d16', '#1e293b', '#0f172a', '#1e293b');
     for (let x = -7; x <= 7; x += 3) {
-      px(ctx, cx + x, Math.round(cy + x * s), '#22d3ee');
-      px(ctx, cx + x + 1, Math.round(cy - 1 + (x + 1) * s), '#67e8f9');
+      px(ctx, Math.round(cx + x + dX), Math.round(cy + dY + x * s), '#22d3ee');
+      px(ctx, Math.round(cx + x + 1 + dX), Math.round(cy - 1 + dY + (x + 1) * s), '#67e8f9');
     }
   } else if (kind === 'wall_clock') {
     drawWallPanel(6, 6, '#f8fafc', '#1e293b');
@@ -285,20 +316,24 @@ function genWallMountedSprite(
     px(ctx, cx, cy - 3, '#ef4444');
     px(ctx, cx + 2, cy + Math.round(2 * s), '#0f172a');
   } else if (kind === 'wall_shelf') {
-    drawWallPanel(10, 3, '#92400e', '#451a03');
-    // Small trophy & router sitting on top
-    rect(ctx, cx - 4, cy - 5, 3, 4, '#f59e0b');
-    rect(ctx, cx + 2, cy - 4, 4, 3, '#334155');
-    px(ctx, cx + 3, cy - 3, '#22c55e');
+    drawWallPanel(10, 3, '#92400e', '#451a03', '#0f172a', '#78350f');
+    // Trophy & router positioned accurately along wall slope
+    const tx = cx - 4;
+    const ty = Math.round(cy - 4 - 4 * s);
+    rect(ctx, tx, ty - 2, 3, 4, '#f59e0b');
+    const rx = cx + 2;
+    const ry = Math.round(cy - 3 + 2 * s);
+    rect(ctx, rx, ry - 2, 4, 3, '#334155');
+    px(ctx, rx + 1, ry - 1, '#22c55e');
   } else if (kind === 'wall_lamp') {
-    drawWallPanel(4, 6, '#334155', '#0f172a');
-    rect(ctx, cx - 2, cy - 4, 5, 5, '#fbbf24');
-    px(ctx, cx, cy - 2, '#fef08a');
+    drawWallPanel(4, 6, '#334155', '#0f172a', '#0f172a', '#1e293b');
+    rect(ctx, Math.round(cx - 2 + dX), Math.round(cy - 3 + dY), 5, 5, '#fbbf24');
+    px(ctx, Math.round(cx + dX), Math.round(cy - 1 + dY), '#fef08a');
   } else if (kind === 'wall_elec_panel') {
-    drawWallPanel(7, 9, '#475569', '#1e293b');
+    drawWallPanel(7, 9, '#475569', '#1e293b', '#0f172a', '#334155');
     drawWallPanel(4, 4, '#0f172a', '#334155');
-    px(ctx, cx - 1, cy - 1, '#22c55e');
-    px(ctx, cx + 1, cy + 1, '#06b6d4');
+    px(ctx, cx - 1, Math.round(cy - 1 - s), '#22c55e');
+    px(ctx, cx + 1, Math.round(cy + 1 + s), '#06b6d4');
   }
 
   return { canvas, ax: 0.5, ay: 0.5 };

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { eventBus } from '../game/EventBus';
-import { CHARACTER_ANCHOR_X, CHARACTER_ANCHOR_Y, getCharacterSpriteKey } from '../graphics/CharacterSprites';
+import { SPRITECOOK_KEYS } from '../graphics/CharacterSprites';
 
 interface DustMote {
   rect: Phaser.GameObjects.Rectangle;
@@ -145,26 +145,27 @@ export class MainMenuScene extends Phaser.Scene {
 
     for (const ms of this.menuSprites) {
       ms.sprite.setPosition(bgLeft + ms.normX * bgW, bgTop + ms.normY * bgH);
-      ms.sprite.setScale(Math.max(1, scale * 0.42));
+      const baseScale = ms.sprite.texture.key === SPRITECOOK_KEYS.TECH_WALK ? 0.54 : 0.94;
+      ms.sprite.setScale(Math.max(1, scale * baseScale * 0.45));
     }
   }
 
   private createCharacterMascots(): void {
     this.menuSprites = [];
-    const setups: Array<{ variant: 'it_tech' | 'cap_worker'; anim: string; normX: number; normY: number }> = [
-      { variant: 'it_tech', anim: 'work_front', normX: 0.74, normY: 0.82 },
-      { variant: 'cap_worker', anim: 'idle_left', normX: 0.86, normY: 0.85 },
+    const setups: Array<{ key: string; anim?: string; normX: number; normY: number; flipX?: boolean }> = [
+      { key: SPRITECOOK_KEYS.TECH_WALK, anim: SPRITECOOK_KEYS.TECH_WALK_ANIM, normX: 0.72, normY: 0.84 },
+      { key: SPRITECOOK_KEYS.MANAGER_STATIC, normX: 0.80, normY: 0.85, flipX: true },
+      { key: SPRITECOOK_KEYS.TRADER_STATIC, normX: 0.87, normY: 0.86, flipX: true },
     ];
     for (const s of setups) {
-      const key = getCharacterSpriteKey(s.variant);
-      if (!this.textures.exists(key)) continue;
+      if (!this.textures.exists(s.key)) continue;
       const sprite = this.add
-        .sprite(0, 0, key, 0)
-        .setOrigin(CHARACTER_ANCHOR_X, CHARACTER_ANCHOR_Y)
+        .sprite(0, 0, s.key, 0)
+        .setOrigin(0.5, 1)
+        .setFlipX(Boolean(s.flipX))
         .setDepth(10);
-      const animKey = `${key}_${s.anim}`;
-      if (this.anims.exists(animKey)) {
-        sprite.play(animKey);
+      if (s.anim && this.anims.exists(s.anim)) {
+        sprite.play(s.anim);
       }
       this.menuSprites.push({ sprite, normX: s.normX, normY: s.normY });
     }

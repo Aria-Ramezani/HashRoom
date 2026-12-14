@@ -36,7 +36,7 @@ export const COOLING_ITEMS: CoolingDefinition[] = [
     powerWatts: 620,
     width: 2,
     height: 1,
-    rotatable: false,
+    rotatable: true,
     mountType: 'wall',
     spriteKey: 'cool_wall_ac',
   },

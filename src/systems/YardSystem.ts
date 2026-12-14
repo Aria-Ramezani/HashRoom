@@ -12,6 +12,7 @@ import type {
 } from '../types/game';
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense } from './StatsHelper';
 
 export function getActiveProperty(state: GameState): PropertyInstance | undefined {
   return (
@@ -149,6 +150,7 @@ export function buyPowerEquipment(
   }
 
   state.cash = Math.max(0, Number((state.cash - def.price).toFixed(8)));
+  recordExpense(state, 'hardware', def.price);
   const instanceId = generateId('pwr');
   state.inventory.yardPower.push({
     instanceId,
@@ -345,6 +347,7 @@ export function repairYardPowerEquipment(
   if (state.cash < cost) return { ok: false, error: 'Insufficient cash for repair.' };
 
   state.cash = Math.max(0, Number((state.cash - cost).toFixed(8)));
+  recordExpense(state, 'repairs', cost);
   obj.condition = 100;
   obj.repairsCount += 1;
   evaluatePowerStatus(state);
@@ -353,6 +356,11 @@ export function repairYardPowerEquipment(
     'Generator Serviced',
     `Restored ${def?.name ?? 'power equipment'} to 100% condition for $${cost}.`,
     'success',
+    {
+      titleKey: 'notif.genServicedTitle',
+      messageKey: 'notif.genServicedMsg',
+      messageVars: { name: def?.name ?? 'power equipment', cost },
+    },
   );
   return { ok: true, cost };
 }

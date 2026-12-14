@@ -12,6 +12,7 @@ import type { GameState } from '../types/game';
 import { evaluatePowerStatus, recalculatePowerDemand } from './ElectricitySystem';
 import { pushNotification } from './NotificationSystem';
 import { getActiveProperty } from './PropertySystem';
+import { recordRevenue } from './StatsHelper';
 
 export interface ResaleQuote {
   originalPrice: number;
@@ -86,6 +87,7 @@ function recordAssetSale(
   state.stats.totalMoneyEarned += quote.salePrice;
   state.stats.totalEquipmentSoldValue =
     (state.stats.totalEquipmentSoldValue ?? 0) + quote.salePrice;
+  recordRevenue(state, 'assetSales', quote.salePrice);
 
   state.equipmentSales.unshift({
     id: generateId('sale'),
@@ -107,6 +109,15 @@ function recordAssetSale(
     'Asset Sold',
     `Sold ${itemName} for $${quote.salePrice.toFixed(2)} (${Math.round(quote.depreciationRate * 100)}% depreciation).`,
     'success',
+    {
+      titleKey: 'notif.assetSoldTitle',
+      messageKey: 'notif.assetSoldMsg',
+      messageVars: {
+        name: itemName,
+        price: quote.salePrice.toFixed(2),
+        pct: Math.round(quote.depreciationRate * 100),
+      },
+    },
   );
 }
 

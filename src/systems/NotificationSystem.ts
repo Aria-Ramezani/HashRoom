@@ -9,6 +9,13 @@ import type {
 const DEDUP_WINDOW_MINUTES = 30;
 const MAX_NOTIFICATIONS = 50;
 
+export interface NotificationI18nMeta {
+  titleKey?: string;
+  titleVars?: Record<string, string | number>;
+  messageKey?: string;
+  messageVars?: Record<string, string | number>;
+}
+
 /**
  * Pushes a notification to the player, deduplicating identical unread alerts
  * within 30 in-game minutes and capping the list at 50 entries.
@@ -18,6 +25,7 @@ export function pushNotification(
   title: string,
   message: string,
   severity: NotificationSeverity,
+  i18n?: NotificationI18nMeta,
 ): void {
   const isDuplicate = state.notifications.some(
     (n) =>
@@ -38,6 +46,10 @@ export function pushNotification(
     severity,
     timestampMinutes: state.time.totalMinutes,
     read: false,
+    ...(i18n?.titleKey ? { titleKey: i18n.titleKey } : {}),
+    ...(i18n?.titleVars ? { titleVars: i18n.titleVars } : {}),
+    ...(i18n?.messageKey ? { messageKey: i18n.messageKey } : {}),
+    ...(i18n?.messageVars ? { messageVars: i18n.messageVars } : {}),
   };
 
   state.notifications.unshift(notification);

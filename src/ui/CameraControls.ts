@@ -1,5 +1,5 @@
 import { eventBus } from '../game/EventBus';
-import { t } from '../i18n';
+import { t, tItem } from '../i18n';
 import { switchFloor } from '../systems/PropertySystem';
 import type { GameState } from '../types/game';
 import { localizeDigits } from '../utils/numberFormat';
@@ -185,17 +185,22 @@ export class CameraControls {
       state.floors.findIndex((f) => f.instanceId === state.activeFloorId),
     );
     const activeFloor = state.floors[floorIdx] ?? state.floors[0];
+    const activeFloorName = activeFloor
+      ? tItem('floors', activeFloor.definitionId, 'name', activeFloor.name)
+      : 'F1';
     const floorLabel =
       state.viewMode === 'yard'
         ? t('camera.viewYard')
         : activeFloor
-          ? `${localizeDigits(`F${floorIdx + 1}`, lang)}: ${activeFloor.name}`
+          ? `${localizeDigits(`${lang === 'fa' ? 'ط' : 'F'}${floorIdx + 1}`, lang)}: ${activeFloorName}`
           : 'F1';
 
     const floorTextEl = this.el.querySelector<HTMLElement>('.cam-floor-text');
     const floorCountEl = this.el.querySelector<HTMLElement>('.cam-floor-count');
     const viewBtn = this.el.querySelector<HTMLButtonElement>('#cam-view-toggle');
     const resetBtn = this.el.querySelector<HTMLButtonElement>('.cam-btn-reset');
+    const zoomOutBtn = this.el.querySelector<HTMLButtonElement>('[data-cam-action="zoom-out"]');
+    const zoomInBtn = this.el.querySelector<HTMLButtonElement>('[data-cam-action="zoom-in"]');
 
     if (floorTextEl) {
       floorTextEl.textContent = floorLabel;
@@ -217,5 +222,7 @@ export class CameraControls {
     if (resetBtn) {
       resetBtn.textContent = t('camera.reset');
     }
+    if (zoomOutBtn) zoomOutBtn.title = t('camera.zoomOut');
+    if (zoomInBtn) zoomInBtn.title = t('camera.zoomIn');
   }
 }

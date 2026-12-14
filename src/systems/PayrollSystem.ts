@@ -4,6 +4,7 @@ import { formatDateLabel } from '../game/GameClock';
 import { generateId } from '../game/GameState';
 import type { GameState, PayrollEmployeeDetail, PayrollRecord } from '../types/game';
 import { pushNotification } from './NotificationSystem';
+import { recordExpense } from './StatsHelper';
 
 /**
  * Returns total monthly salary commitment and total unpaid wages across all employees.
@@ -95,6 +96,7 @@ export function processMonthlyPayroll(
   }
 
   state.stats.totalSalariesPaid = (state.stats.totalSalariesPaid ?? 0) + totalPaid;
+  recordExpense(state, 'payroll', totalPaid);
   state.lastPayrollMonth = month;
   state.lastPayrollYear = year;
 
@@ -121,6 +123,11 @@ export function processMonthlyPayroll(
       'Unpaid Payroll Warning',
       `Insufficient funds for Month ${month} payroll! $${totalUnpaid.toFixed(0)} recorded as unpaid wages; employee morale dropped.`,
       'danger',
+      {
+        titleKey: 'notif.payrollUnpaidTitle',
+        messageKey: 'notif.payrollUnpaidMsg',
+        messageVars: { month, amount: totalUnpaid.toFixed(0) },
+      },
     );
   } else {
     pushNotification(
@@ -128,6 +135,11 @@ export function processMonthlyPayroll(
       'Payroll Processed',
       `Paid $${totalPaid.toFixed(0)} in monthly employee salaries for Month ${month}.`,
       'info',
+      {
+        titleKey: 'notif.payrollPaidTitle',
+        messageKey: 'notif.payrollPaidMsg',
+        messageVars: { month, amount: totalPaid.toFixed(0) },
+      },
     );
   }
 
@@ -164,12 +176,18 @@ export function settleUnpaidWages(
   }
 
   state.stats.totalSalariesPaid = (state.stats.totalSalariesPaid ?? 0) + paidAmount;
+  recordExpense(state, 'payroll', paidAmount);
   eventBus.emit('sound:play', { key: 'buy' });
   pushNotification(
     state,
     'Back Wages Paid',
     `Settled $${paidAmount.toFixed(2)} in outstanding employee wages.`,
     'success',
+    {
+      titleKey: 'notif.backWagesTitle',
+      messageKey: 'notif.backWagesMsg',
+      messageVars: { amount: paidAmount.toFixed(2) },
+    },
   );
   return { ok: true, paidAmount };
 }
